@@ -30,6 +30,7 @@
 #include "algoat/graph/biconnectivity.hpp"
 #include "algoat/graph/bipartite_matching.hpp"
 #include "algoat/graph/centrality.hpp"
+#include "algoat/graph/community.hpp"
 #include "algoat/graph/csr_graph.hpp"
 #include "algoat/graph/d_ary_heap.hpp"
 #include "algoat/graph/disjoint_set.hpp"
@@ -126,13 +127,18 @@ using graph::BlockCutTree;
 using graph::BridgeBlockTree;
 using graph::build_block_cut_tree;
 using graph::build_bridge_block_tree;
+using graph::CommunityMethod;
+using graph::CommunityResult;
 using graph::CSRGraph;
 using graph::CSRGraphConcept;
 using graph::DAryHeap;
+using graph::detect_communities;
 using graph::find_biconnectivity;
 using graph::global_min_cut;
 using graph::GlobalMinCutResult;
+using graph::leiden_community;
 using graph::LinkCutTree;
+using graph::louvain_community;
 using graph::NetworkSimplex;
 #endif
 using geometry::Polyhedron3D;

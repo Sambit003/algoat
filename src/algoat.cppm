@@ -18,6 +18,7 @@ module;
 #define ALGOAT_STATIC_BTREE_SCALAR_ONLY 1
 #define ALGOAT_SIMD_SORTING_NETWORK_SCALAR_ONLY 1
 #define ALGOAT_RSTAR_SCALAR_ONLY 1
+#define ALGOAT_COMMUNITY_SCALAR_ONLY 1
 
 // Suppress non-exported GMF `using`-declarations for non-function entities so GCC 14 emits
 // top-level `export namespace` bindings into the C++20 module CMI (PR c++/114683).
@@ -71,6 +72,7 @@ module;
 #include <algoat/graph/biconnectivity.hpp>
 #include <algoat/graph/bipartite_matching.hpp>
 #include <algoat/graph/centrality.hpp>
+#include <algoat/graph/community.hpp>
 #include <algoat/graph/csr_graph.hpp>
 #include <algoat/graph/d_ary_heap.hpp>
 #include <algoat/graph/disjoint_set.hpp>
@@ -211,6 +213,11 @@ using algoat::graph::find_biconnectivity;
 template <typename WeightType = int64_t>
 using GlobalMinCutResult = algoat::graph::GlobalMinCutResult<WeightType>;
 using algoat::graph::global_min_cut;
+using CommunityResult = algoat::graph::CommunityResult;
+using CommunityMethod = algoat::graph::CommunityMethod;
+using algoat::graph::detect_communities;
+using algoat::graph::leiden_community;
+using algoat::graph::louvain_community;
 
 namespace graph {
 using algoat::graph::betweenness_centrality;
@@ -222,19 +229,24 @@ using algoat::graph::BridgeBlockTree;
 using algoat::graph::build_block_cut_tree;
 using algoat::graph::build_bridge_block_tree;
 using algoat::graph::CentralityResult;
+using algoat::graph::CommunityMethod;
+using algoat::graph::CommunityResult;
 using algoat::graph::ConcurrentDisjointSet;
 using algoat::graph::CSRGraph;
 using algoat::graph::CSRGraphConcept;
 using algoat::graph::d_ary_heap;
 using algoat::graph::DAryHeap;
 using algoat::graph::degree_centrality;
+using algoat::graph::detect_communities;
 using algoat::graph::DisjointSetUnion;
 using algoat::graph::EdgeIndex;
 using algoat::graph::find_biconnectivity;
 using algoat::graph::FlowEdge;
 using algoat::graph::global_min_cut;
 using algoat::graph::GlobalMinCutResult;
+using algoat::graph::leiden_community;
 using algoat::graph::LinkCutTree;
+using algoat::graph::louvain_community;
 using algoat::graph::MaxFlowEngine;
 using algoat::graph::MaxFlowResult;
 using algoat::graph::MinimumSpanningTreeEngine;
