@@ -33,6 +33,7 @@
 #include "algoat/graph/csr_graph.hpp"
 #include "algoat/graph/d_ary_heap.hpp"
 #include "algoat/graph/disjoint_set.hpp"
+#include "algoat/graph/global_min_cut.hpp"
 #include "algoat/graph/link_cut_tree.hpp"
 #include "algoat/graph/max_flow.hpp"
 #include "algoat/graph/mst.hpp"
@@ -129,6 +130,8 @@ using graph::CSRGraph;
 using graph::CSRGraphConcept;
 using graph::DAryHeap;
 using graph::find_biconnectivity;
+using graph::global_min_cut;
+using graph::GlobalMinCutResult;
 using graph::LinkCutTree;
 using graph::NetworkSimplex;
 #endif

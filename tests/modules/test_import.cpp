@@ -525,3 +525,34 @@ TEST(ModuleImportTest, GraphBiconnectivityExport) {
     EXPECT_EQ(wres.bridges.size(), 2U);
 #endif
 }
+
+TEST(ModuleImportTest, GraphGlobalMinCutExport) {
+    using ResI64 = algoat::GlobalMinCutResult<int64_t>;
+    using ResF64 = algoat::graph::GlobalMinCutResult<double>;
+    using CsrVoidT = algoat::CSRGraph<void>;
+    using CsrDoubleT = algoat::graph::CSRGraph<double>;
+    static_assert(std::is_same_v<decltype(&algoat::global_min_cut<int64_t, void>),
+                                 ResI64 (*)(const CsrVoidT&, std::span<const int64_t>)>);
+    static_assert(std::is_same_v<decltype(&algoat::graph::global_min_cut<double, double>),
+                                 ResF64 (*)(const CsrDoubleT&, std::span<const double>)>);
+
+#if !defined(_MSC_VER)
+    const std::vector<std::pair<algoat::VertexId, algoat::VertexId>> edges = {
+        {0, 1}, {1, 2}, {2, 0}, {2, 3}, {3, 4}, {4, 5}, {5, 3}};
+    const auto g = algoat::CSRGraph<void>::build_from_edges(6, edges, false);
+    std::vector<int64_t> weights(g.num_edges(), 10);
+    if (auto e23 = g.find_out_edge_index(2, 3)) {
+        weights[*e23] = 2;
+    }
+    if (auto e32 = g.find_out_edge_index(3, 2)) {
+        weights[*e32] = 2;
+    }
+
+    const algoat::GlobalMinCutResult<int64_t> res =
+        algoat::global_min_cut<int64_t>(g, std::span<const int64_t>{weights});
+    EXPECT_EQ(res.min_cut_weight, 2);
+    EXPECT_EQ(res.partition_s.size() + res.partition_t.size(), 6U);
+    EXPECT_FALSE(res.partition_s.empty());
+    EXPECT_FALSE(res.partition_t.empty());
+#endif
+}
