@@ -556,3 +556,32 @@ TEST(ModuleImportTest, GraphGlobalMinCutExport) {
     EXPECT_FALSE(res.partition_t.empty());
 #endif
 }
+
+TEST(ModuleImportTest, GraphCommunityExport) {
+    using ResT = algoat::CommunityResult;
+    using MethodT = algoat::CommunityMethod;
+    using CsrVoidT = algoat::CSRGraph<void>;
+    using CsrDoubleT = algoat::graph::CSRGraph<double>;
+    static_assert(std::is_same_v<decltype(&algoat::detect_communities<void>),
+                                 ResT (*)(const CsrVoidT&, MethodT, double, std::size_t)>);
+    static_assert(std::is_same_v<decltype(&algoat::graph::detect_communities<double>),
+                                 ResT (*)(const CsrDoubleT&, MethodT, double, std::size_t)>);
+    static_assert(std::is_same_v<decltype(&algoat::leiden_community<void>),
+                                 ResT (*)(const CsrVoidT&, double, std::size_t)>);
+    static_assert(std::is_same_v<decltype(&algoat::louvain_community<void>),
+                                 ResT (*)(const CsrVoidT&, double, std::size_t)>);
+
+#if !defined(_MSC_VER)
+    const std::vector<std::pair<algoat::VertexId, algoat::VertexId>> edges = {
+        {0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {2, 3}};
+    const auto g = algoat::CSRGraph<void>::build_from_edges(6, edges, false);
+    const algoat::CommunityResult leiden =
+        algoat::detect_communities(g, algoat::CommunityMethod::Leiden);
+    EXPECT_EQ(leiden.num_communities, 2U);
+    EXPECT_GT(leiden.modularity, 0.3);
+
+    const algoat::CommunityResult louvain = algoat::graph::louvain_community(g);
+    EXPECT_EQ(louvain.num_communities, 2U);
+    EXPECT_GT(louvain.modularity, 0.3);
+#endif
+}
