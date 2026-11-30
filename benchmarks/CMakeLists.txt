@@ -133,6 +133,12 @@ if(OpenMP_CXX_FOUND)
     target_link_libraries(bench_global_min_cut PRIVATE OpenMP::OpenMP_CXX)
 endif()
 
+add_executable(bench_community bench_community.cpp)
+target_link_libraries(bench_community PRIVATE algoat benchmark::benchmark benchmark::benchmark_main)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(bench_community PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
 add_executable(bench_hyperloglog bench_hyperloglog.cpp)
 target_link_libraries(bench_hyperloglog PRIVATE algoat benchmark::benchmark benchmark::benchmark_main)
 
