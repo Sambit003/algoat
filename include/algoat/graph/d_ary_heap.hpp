@@ -147,13 +147,13 @@ public:
         priorities_.reserve(capacity);
         vertices_.reserve(capacity);
         if (capacity > pos_in_heap_.size()) {
-            pos_in_heap_.resize(capacity, NOT_IN_HEAP);
+            pos_in_heap_.resize(capacity, int32_t{NOT_IN_HEAP});
         }
     }
 
     void reset(std::size_t num_elements) {
         clear();
-        pos_in_heap_.assign(num_elements, NOT_IN_HEAP);
+        pos_in_heap_.assign(num_elements, int32_t{NOT_IN_HEAP});
     }
 
     void clear() noexcept {
@@ -171,7 +171,7 @@ public:
     void push(IndexType id, KeyType priority) {
         const auto id_sz = static_cast<std::size_t>(id);
         if (id_sz >= pos_in_heap_.size()) {
-            pos_in_heap_.resize(id_sz + 1, NOT_IN_HEAP);
+            pos_in_heap_.resize(id_sz + 1, int32_t{NOT_IN_HEAP});
         }
 
         const std::size_t hole = size_;
