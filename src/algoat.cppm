@@ -74,6 +74,7 @@ module;
 #include <algoat/graph/csr_graph.hpp>
 #include <algoat/graph/d_ary_heap.hpp>
 #include <algoat/graph/disjoint_set.hpp>
+#include <algoat/graph/global_min_cut.hpp>
 #include <algoat/graph/link_cut_tree.hpp>
 #include <algoat/graph/max_flow.hpp>
 #include <algoat/graph/mst.hpp>
@@ -207,6 +208,9 @@ using BlockCutTree = algoat::graph::BlockCutTree;
 using algoat::graph::build_block_cut_tree;
 using algoat::graph::build_bridge_block_tree;
 using algoat::graph::find_biconnectivity;
+template <typename WeightType = int64_t>
+using GlobalMinCutResult = algoat::graph::GlobalMinCutResult<WeightType>;
+using algoat::graph::global_min_cut;
 
 namespace graph {
 using algoat::graph::betweenness_centrality;
@@ -228,6 +232,8 @@ using algoat::graph::DisjointSetUnion;
 using algoat::graph::EdgeIndex;
 using algoat::graph::find_biconnectivity;
 using algoat::graph::FlowEdge;
+using algoat::graph::global_min_cut;
+using algoat::graph::GlobalMinCutResult;
 using algoat::graph::LinkCutTree;
 using algoat::graph::MaxFlowEngine;
 using algoat::graph::MaxFlowResult;
