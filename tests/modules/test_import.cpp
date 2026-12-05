@@ -585,3 +585,24 @@ TEST(ModuleImportTest, GraphCommunityExport) {
     EXPECT_GT(louvain.modularity, 0.3);
 #endif
 }
+
+TEST(ModuleImportTest, SketchesQuotientFilterExport) {
+    algoat::QuotientFilter<std::uint64_t, 8> qf(6);
+    EXPECT_TRUE(qf.insert(42ULL));
+    EXPECT_TRUE(qf.insert(42ULL));
+    EXPECT_TRUE(qf.contains(42ULL));
+    EXPECT_EQ(qf.count(42ULL), 2U);
+    EXPECT_TRUE(qf.remove(42ULL));
+    EXPECT_EQ(qf.count(42ULL), 1U);
+    qf.resize(7);
+    EXPECT_TRUE(qf.contains(42ULL));
+
+    algoat::sketches::CountingQuotientFilter<std::uint64_t, 8> cqf(6);
+    EXPECT_TRUE(cqf.insert(99ULL, 500ULL));
+    EXPECT_TRUE(cqf.contains(99ULL));
+    EXPECT_EQ(cqf.count(99ULL), 500ULL);
+    EXPECT_TRUE(cqf.remove(99ULL, 200ULL));
+    EXPECT_EQ(cqf.count(99ULL), 300ULL);
+    cqf.resize(7);
+    EXPECT_EQ(cqf.count(99ULL), 300ULL);
+}

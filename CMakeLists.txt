@@ -90,6 +90,26 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT CMAKE_CROSSCOMPILING)
             add_compile_options("-mfma")
         endif()
     endif()
+    check_cxx_compiler_flag("-mbmi -mbmi2" ALGOAT_SUPPORTS_MBMI2)
+    if(ALGOAT_SUPPORTS_MBMI2)
+        include(CheckCXXSourceRuns)
+        set(CMAKE_REQUIRED_FLAGS "-mbmi -mbmi2")
+        check_cxx_source_runs("
+            #include <immintrin.h>
+            #include <cstdint>
+            int main() {
+                std::uint64_t deposited = _pdep_u64(1ULL << 2, 0x101010ULL);
+                std::uint64_t idx = _tzcnt_u64(deposited);
+                return (idx == 20ULL) ? 0 : 1;
+            }
+        " ALGOAT_HOST_HAS_BMI2)
+        unset(CMAKE_REQUIRED_FLAGS)
+        # Avoid GCC 14 C++20 module ICE (PR c++/108080: TARGET_OPTION_NODE in core_vals)
+        # triggered when BMI2 intrinsics from <immintrin.h> enter the module GMF export graph.
+        if(ALGOAT_HOST_HAS_BMI2 AND NOT (ALGOAT_BUILD_MODULES AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "15.0"))
+            add_compile_options("-mbmi" "-mbmi2")
+        endif()
+    endif()
 endif()
 
 # Core library
