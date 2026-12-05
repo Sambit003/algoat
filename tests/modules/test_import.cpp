@@ -606,3 +606,25 @@ TEST(ModuleImportTest, SketchesQuotientFilterExport) {
     cqf.resize(7);
     EXPECT_EQ(cqf.count(99ULL), 300ULL);
 }
+
+TEST(ModuleImportTest, SketchesHeavyKeeperExport) {
+    algoat::HeavyKeeper<std::uint64_t, 8, 4, 256> hk;
+    for (int i = 0; i < 40; ++i) {
+        hk.update(10ULL);
+    }
+    for (int i = 0; i < 20; ++i) {
+        hk.update(20ULL);
+    }
+    EXPECT_EQ(hk.estimate(10ULL), 40ULL);
+    EXPECT_EQ(hk.estimate(20ULL), 20ULL);
+    auto top = hk.top_k();
+    ASSERT_EQ(top.size(), 2U);
+    EXPECT_EQ(top[0].key, 10ULL);
+    EXPECT_EQ(top[0].estimated_frequency, 40ULL);
+    EXPECT_EQ(top[1].key, 20ULL);
+
+    algoat::sketches::HeavyKeeper<std::string, 4, 4, 128> hk_str(1.08);
+    hk_str.update("elephant", 500ULL);
+    EXPECT_EQ(hk_str.estimate("elephant"), 500ULL);
+    EXPECT_GT(hk_str.size_in_bytes(), 0U);
+}
