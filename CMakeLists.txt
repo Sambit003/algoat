@@ -104,7 +104,9 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT CMAKE_CROSSCOMPILING)
             }
         " ALGOAT_HOST_HAS_BMI2)
         unset(CMAKE_REQUIRED_FLAGS)
-        if(ALGOAT_HOST_HAS_BMI2)
+        # Avoid GCC 14 C++20 module ICE (PR c++/108080: TARGET_OPTION_NODE in core_vals)
+        # triggered when BMI2 intrinsics from <immintrin.h> enter the module GMF export graph.
+        if(ALGOAT_HOST_HAS_BMI2 AND NOT (ALGOAT_BUILD_MODULES AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "15.0"))
             add_compile_options("-mbmi" "-mbmi2")
         endif()
     endif()
