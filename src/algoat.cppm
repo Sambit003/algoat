@@ -19,6 +19,7 @@ module;
 #define ALGOAT_SIMD_SORTING_NETWORK_SCALAR_ONLY 1
 #define ALGOAT_RSTAR_SCALAR_ONLY 1
 #define ALGOAT_COMMUNITY_SCALAR_ONLY 1
+#define ALGOAT_QUOTIENT_FILTER_SCALAR_ONLY 1
 
 // Suppress non-exported GMF `using`-declarations for non-function entities so GCC 14 emits
 // top-level `export namespace` bindings into the C++20 module CMI (PR c++/114683).
@@ -218,6 +219,10 @@ using CommunityMethod = algoat::graph::CommunityMethod;
 using algoat::graph::detect_communities;
 using algoat::graph::leiden_community;
 using algoat::graph::louvain_community;
+template <typename KeyType = std::uint64_t, std::size_t RemainderBits = 8>
+using QuotientFilter = algoat::sketches::QuotientFilter<KeyType, RemainderBits>;
+template <typename KeyType = std::uint64_t, std::size_t RemainderBits = 8>
+using CountingQuotientFilter = algoat::sketches::CountingQuotientFilter<KeyType, RemainderBits>;
 
 namespace graph {
 using algoat::graph::betweenness_centrality;
@@ -553,10 +558,12 @@ using algoat::geometry::boolean::Polygon;
 
 namespace sketches {
 using algoat::sketches::BBitMinHash;
+using algoat::sketches::CountingQuotientFilter;
 using algoat::sketches::CountMinSketch;
 using algoat::sketches::DDSketch;
 using algoat::sketches::HyperLogLog;
 using algoat::sketches::LSHIndex;
+using algoat::sketches::QuotientFilter;
 using algoat::sketches::SimHash;
 using algoat::sketches::SpaceSaving;
 using algoat::sketches::SpaceSavingHeavyHitters;
