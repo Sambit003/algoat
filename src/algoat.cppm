@@ -20,6 +20,7 @@ module;
 #define ALGOAT_RSTAR_SCALAR_ONLY 1
 #define ALGOAT_COMMUNITY_SCALAR_ONLY 1
 #define ALGOAT_QUOTIENT_FILTER_SCALAR_ONLY 1
+#define ALGOAT_HEAVY_KEEPER_SCALAR_ONLY 1
 
 // Suppress non-exported GMF `using`-declarations for non-function entities so GCC 14 emits
 // top-level `export namespace` bindings into the C++20 module CMI (PR c++/114683).
@@ -223,6 +224,9 @@ template <typename KeyType = std::uint64_t, std::size_t RemainderBits = 8>
 using QuotientFilter = algoat::sketches::QuotientFilter<KeyType, RemainderBits>;
 template <typename KeyType = std::uint64_t, std::size_t RemainderBits = 8>
 using CountingQuotientFilter = algoat::sketches::CountingQuotientFilter<KeyType, RemainderBits>;
+template <typename KeyType = std::uint64_t, std::size_t K = 100, std::size_t Depth = 4,
+          std::size_t Width = 2048>
+using HeavyKeeper = algoat::sketches::HeavyKeeper<KeyType, K, Depth, Width>;
 
 namespace graph {
 using algoat::graph::betweenness_centrality;
@@ -561,6 +565,7 @@ using algoat::sketches::BBitMinHash;
 using algoat::sketches::CountingQuotientFilter;
 using algoat::sketches::CountMinSketch;
 using algoat::sketches::DDSketch;
+using algoat::sketches::HeavyKeeper;
 using algoat::sketches::HyperLogLog;
 using algoat::sketches::LSHIndex;
 using algoat::sketches::QuotientFilter;
