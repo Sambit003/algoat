@@ -6,3 +6,4 @@
 #pragma once
 
 #include "algoat/parallel/ring_buffer.hpp"
+#include "algoat/parallel/work_stealing_deque.hpp"

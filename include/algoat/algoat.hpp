@@ -143,6 +143,8 @@ using graph::louvain_community;
 using graph::NetworkSimplex;
 using parallel::MPMCQueue;
 using parallel::SPSCQueue;
+using parallel::StealBackoff;
+using parallel::WorkStealingDeque;
 using sketches::CountingQuotientFilter;
 using sketches::CountSketch;
 using sketches::HeavyKeeper;
