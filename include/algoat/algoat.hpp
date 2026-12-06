@@ -51,6 +51,7 @@
 #include "algoat/numerics/fft.hpp"
 #include "algoat/numerics/hybrid_sfc.hpp"
 #include "algoat/numerics/matmul.hpp"
+#include "algoat/parallel/parallel.hpp"
 #include "algoat/searching/binary_search.hpp"
 #include "algoat/searching/branchless_binary_search.hpp"
 #include "algoat/searching/eytzinger_search_tree.hpp"
@@ -140,6 +141,8 @@ using graph::leiden_community;
 using graph::LinkCutTree;
 using graph::louvain_community;
 using graph::NetworkSimplex;
+using parallel::MPMCQueue;
+using parallel::SPSCQueue;
 using sketches::CountingQuotientFilter;
 using sketches::CountSketch;
 using sketches::HeavyKeeper;

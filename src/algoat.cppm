@@ -30,6 +30,7 @@ module;
 // Global Module Fragment (GMF): only preprocessor directives and non-modular includes
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <compare>
 #include <complex>
@@ -40,6 +41,7 @@ module;
 #include <iterator>
 #include <memory>
 #include <memory_resource>
+#include <new>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -100,6 +102,7 @@ module;
 #include <algoat/numerics/hybrid_sfc.hpp>
 #include <algoat/numerics/matmul.hpp>
 #include <algoat/numerics/morton.hpp>
+#include <algoat/parallel/parallel.hpp>
 #include <algoat/searching/searching.hpp>
 #include <algoat/selection/selection.hpp>
 #include <algoat/sketches/sketches.hpp>
@@ -232,6 +235,9 @@ template <typename KeyType = std::uint64_t, std::size_t Depth = 5, std::size_t W
 using CountSketch = algoat::sketches::CountSketch<KeyType, Depth, Width>;
 using LOUDSTree = algoat::succinct::LOUDSTree;
 using BPTree = algoat::succinct::BPTree;
+template <typename T, std::size_t Capacity>
+using SPSCQueue = algoat::parallel::SPSCQueue<T, Capacity>;
+template <typename T> using MPMCQueue = algoat::parallel::MPMCQueue<T>;
 
 namespace graph {
 using algoat::graph::betweenness_centrality;
@@ -622,4 +628,9 @@ using algoat::dp::smith_waterman;
 using algoat::dp::smith_waterman_batch;
 using algoat::dp::smith_waterman_score;
 } // namespace dp
+
+namespace parallel {
+using algoat::parallel::MPMCQueue;
+using algoat::parallel::SPSCQueue;
+} // namespace parallel
 } // namespace algoat
