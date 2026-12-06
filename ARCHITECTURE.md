@@ -227,6 +227,12 @@ Located in [`include/algoat/parallel/ring_buffer.hpp`](include/algoat/parallel/r
 - **Wait-Free SPSC Queue (`SPSCQueue<T, Capacity>`)**: Implements Leslie Lamport's bounded ring buffer (1977) with unmasked monotonic 64-bit indices (`head_`, `tail_`), cache-line-isolated producer/consumer state, and local shadow-index caching (`cached_tail_`, `cached_head_`) to avoid cross-core cache-line reads on the fast path. Uses strict C++20 `memory_order_acquire`/`memory_order_release` pairing (no `seq_cst` fences), explicit `std::construct_at`/`std::destroy_at` lifetime management for non-default-constructible and move-only types, and single-fence `push_bulk`/`pop_bulk` transfers (`std::memcpy` fast path for trivially copyable types).
 - **Lock-Free MPMC Queue (`MPMCQueue<T>`)**: Implements Dmitry Vyukov's bounded MPMC queue (2010) using per-cell atomic sequence numbers on cache-line-aligned cells (`alignas(kCacheLineSize)`) allocated once upfront via over-aligned `::operator new`, eliminating both heap allocations in hot paths and cross-core false sharing under high multi-thread contention.
 
+### 4.9 Chase-Lev Dynamic Work-Stealing Deque (`work_stealing_deque.hpp`)
+Located in [`include/algoat/parallel/work_stealing_deque.hpp`](include/algoat/parallel/work_stealing_deque.hpp).
+- **Weak-Memory Safe Chase-Lev Protocol (Chase & Lev 2005; Lê et al. 2013)**: Provides zero-CAS LIFO `push_bottom`/`pop_bottom` on the owning worker thread and lock-free FIFO `steal_top` across concurrent thief threads, isolating `top_`, `bottom_`, `array_`, and recycled node queues onto separate cache lines (`alignas(kWsdCacheLineSize)`).
+- **Compile-Time Dual-Tier Slot Reuse**: Uses inline lock-free `std::atomic<Task>` circular buffers for scalar/pointer handles (`0` steady-state heap allocations) and a slab-backed two-list recycling pool (zero-atomic owner free list + `acq_rel` thief return stack reclaimed in batches via `exchange`) for move-only, non-default-constructible, or over-aligned task objects.
+- **Anti-Burnout Thief Backoff (`StealBackoff`, `cpu_relax`)**: Pairs fence-free `empty()` victim probing with bounded exponential hardware `PAUSE`/`YIELD` spin-then-yield backoff so idle thieves do not saturate the coherence bus or starve sibling worker cores.
+
 ---
 
 ## 5. Adding New Algorithms: Extensible Domain Architecture Guide
