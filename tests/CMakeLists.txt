@@ -156,6 +156,9 @@ algoat_add_test(test_levenshtein dp/test_levenshtein.cpp)
 algoat_add_test(test_alignment dp/test_alignment.cpp)
 algoat_add_test(test_aho_corasick dp/test_aho_corasick.cpp)
 
+# Parallel tests
+algoat_add_test(test_ring_buffer parallel/test_ring_buffer.cpp)
+
 # C-ABI tests
 algoat_add_test(test_algoat_c c_api/test_algoat_c.cpp)
 
@@ -211,6 +214,7 @@ add_executable(test_loser_tree_invariants pbt/test_loser_tree_invariants.cpp)
 add_executable(test_veb_tree_invariants pbt/test_veb_tree_invariants.cpp)
 add_executable(test_hardware_topology_invariants pbt/test_hardware_topology_invariants.cpp)
 add_executable(test_scratch_buffer_invariants pbt/test_scratch_buffer_invariants.cpp)
+add_executable(test_ring_buffer_invariants pbt/test_ring_buffer_invariants.cpp)
 target_link_libraries(test_searching_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
 gtest_discover_tests(test_searching_invariants DISCOVERY_MODE PRE_TEST)
 target_link_libraries(test_sorting_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
@@ -314,6 +318,8 @@ target_link_libraries(test_hardware_topology_invariants PRIVATE algoat GTest::gt
 gtest_discover_tests(test_hardware_topology_invariants DISCOVERY_MODE PRE_TEST)
 target_link_libraries(test_scratch_buffer_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
 gtest_discover_tests(test_scratch_buffer_invariants DISCOVERY_MODE PRE_TEST)
+target_link_libraries(test_ring_buffer_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
+gtest_discover_tests(test_ring_buffer_invariants DISCOVERY_MODE PRE_TEST)
 
 # Fuzzing Tests
 if(ALGOAT_ENABLE_FUZZING)
@@ -525,6 +531,10 @@ if(ALGOAT_ENABLE_FUZZING)
     target_link_libraries(diff_scratch_buffer_fuzzer PRIVATE algoat)
     target_compile_options(diff_scratch_buffer_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
     target_link_options(diff_scratch_buffer_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
+    add_executable(diff_ring_buffer_fuzzer fuzzing/diff_ring_buffer_fuzzer.cpp)
+    target_link_libraries(diff_ring_buffer_fuzzer PRIVATE algoat)
+    target_compile_options(diff_ring_buffer_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
+    target_link_options(diff_ring_buffer_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
 endif()
 
 # Negative compilation tests (static_assert failure verification)
@@ -543,6 +553,7 @@ algoat_add_compile_fail_test(StaticAssert_ConflictingSearchLayouts compile_fail/
 algoat_add_compile_fail_test(StaticAssert_NonRandomAccessSearch compile_fail/test_non_random_access_search.cpp)
 algoat_add_compile_fail_test(StaticAssert_ConflictingSelectPolicies compile_fail/test_conflicting_select_policies.cpp)
 algoat_add_compile_fail_test(StaticAssert_CrossDomainPolicyChain compile_fail/test_cross_domain_policy_chain.cpp)
+algoat_add_compile_fail_test(StaticAssert_SPSCNonPow2Capacity compile_fail/test_spsc_non_pow2_capacity.cpp)
 
 # C++20 Module integration and interop tests
 if(ALGOAT_BUILD_MODULES)

@@ -667,3 +667,24 @@ TEST(ModuleImportTest, SuccinctTreesExport) {
     EXPECT_EQ(bp.lca(2, 3), 1U);
     EXPECT_EQ(bp.lca(2, 5), 0U);
 }
+
+TEST(ModuleImportTest, ParallelRingBufferExport) {
+    algoat::SPSCQueue<int, 8> spsc;
+    EXPECT_EQ(spsc.capacity(), 8U);
+    EXPECT_TRUE(spsc.try_push(10));
+    EXPECT_TRUE(spsc.try_push(20));
+    int out = 0;
+    EXPECT_TRUE(spsc.try_pop(out));
+    EXPECT_EQ(out, 10);
+    EXPECT_TRUE(spsc.try_pop(out));
+    EXPECT_EQ(out, 20);
+    EXPECT_TRUE(spsc.empty());
+
+    algoat::parallel::MPMCQueue<std::uint64_t> mpmc(8);
+    EXPECT_EQ(mpmc.capacity(), 8U);
+    EXPECT_TRUE(mpmc.try_push(42ULL));
+    std::uint64_t val = 0;
+    EXPECT_TRUE(mpmc.try_pop(val));
+    EXPECT_EQ(val, 42ULL);
+    EXPECT_TRUE(mpmc.empty());
+}

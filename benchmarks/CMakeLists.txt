@@ -204,3 +204,6 @@ target_link_libraries(bench_alignment PRIVATE algoat benchmark::benchmark benchm
 
 add_executable(bench_aho_corasick bench_aho_corasick.cpp)
 target_link_libraries(bench_aho_corasick PRIVATE algoat benchmark::benchmark benchmark::benchmark_main)
+
+add_executable(bench_ring_buffer parallel/bench_ring_buffer.cpp)
+target_link_libraries(bench_ring_buffer PRIVATE algoat benchmark::benchmark benchmark::benchmark_main)
