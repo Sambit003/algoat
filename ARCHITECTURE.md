@@ -222,6 +222,11 @@ Located in [`include/algoat/succinct/`](include/algoat/succinct/).
 - **Linear-Time SA-IS Construction (`detail/sais.hpp`)**: Nong, Zhang & Chan (2009) induced sorting algorithm executing in strict $\mathcal{O}(N)$ time and space, parameterized with 64-bit signed indices (`int64_t`) to seamlessly support bioinformatics workloads up to $N = 3 \times 10^9$ bases without integer overflow.
 - **Portable Binary Serialization**: Encodes index configuration, alphabet count tables ($C$), BWT wavelet matrix, and sampled arrays into a contiguous binary payload supporting zero-allocation round-trip deserialization.
 
+### 4.8 Lock-Free Circular Ring Buffers (`ring_buffer.hpp`)
+Located in [`include/algoat/parallel/ring_buffer.hpp`](include/algoat/parallel/ring_buffer.hpp).
+- **Wait-Free SPSC Queue (`SPSCQueue<T, Capacity>`)**: Implements Leslie Lamport's bounded ring buffer (1977) with unmasked monotonic 64-bit indices (`head_`, `tail_`), cache-line-isolated producer/consumer state, and local shadow-index caching (`cached_tail_`, `cached_head_`) to avoid cross-core cache-line reads on the fast path. Uses strict C++20 `memory_order_acquire`/`memory_order_release` pairing (no `seq_cst` fences), explicit `std::construct_at`/`std::destroy_at` lifetime management for non-default-constructible and move-only types, and single-fence `push_bulk`/`pop_bulk` transfers (`std::memcpy` fast path for trivially copyable types).
+- **Lock-Free MPMC Queue (`MPMCQueue<T>`)**: Implements Dmitry Vyukov's bounded MPMC queue (2010) using per-cell atomic sequence numbers on cache-line-aligned cells (`alignas(kCacheLineSize)`) allocated once upfront via over-aligned `::operator new`, eliminating both heap allocations in hot paths and cross-core false sharing under high multi-thread contention.
+
 ---
 
 ## 5. Adding New Algorithms: Extensible Domain Architecture Guide
