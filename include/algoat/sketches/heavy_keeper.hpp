@@ -52,7 +52,7 @@ namespace detail {
 #endif
 }
 
-[[nodiscard]] inline uint32_t hk_prob_to_u32(double probability) noexcept {
+[[nodiscard]] constexpr uint32_t hk_prob_to_u32(double probability) noexcept {
     if (!(probability > 0.0)) {
         return 0U;
     }
@@ -60,7 +60,7 @@ namespace detail {
         return std::numeric_limits<uint32_t>::max();
     }
     constexpr double kTwoPow32 = 4294967296.0;
-    const double scaled = std::floor(probability * kTwoPow32);
+    const double scaled = probability * kTwoPow32;
     if (!(scaled < kTwoPow32)) {
         return std::numeric_limits<uint32_t>::max();
     }
@@ -69,6 +69,33 @@ namespace detail {
     }
     return static_cast<uint32_t>(scaled);
 }
+
+[[nodiscard]] constexpr double hk_pow_inv_constexpr(double base, std::size_t exp) noexcept {
+    double res = 1.0;
+    double factor = base;
+    while (exp > 0) {
+        if ((exp & 1U) != 0U) {
+            res *= factor;
+        }
+        factor *= factor;
+        exp >>= 1;
+    }
+    return 1.0 / res;
+}
+
+inline constexpr std::size_t kHeavyKeeperDefaultCutoff = 289;
+
+[[nodiscard]] constexpr std::array<uint32_t, kHeavyKeeperDefaultCutoff>
+hk_make_default_decay_lut() noexcept {
+    std::array<uint32_t, kHeavyKeeperDefaultCutoff> lut{};
+    for (std::size_t idx = 0; idx < kHeavyKeeperDefaultCutoff; ++idx) {
+        lut[idx] = hk_prob_to_u32(hk_pow_inv_constexpr(1.08, idx));
+    }
+    return lut;
+}
+
+inline constexpr std::array<uint32_t, kHeavyKeeperDefaultCutoff> kHeavyKeeperDefaultLut =
+    hk_make_default_decay_lut();
 
 struct HeavyKeeperDecayLut {
     static constexpr std::size_t kLoSize = 1024;
@@ -120,11 +147,6 @@ struct HeavyKeeperDecayLut {
 
     [[nodiscard]] std::size_t memory_bytes() const noexcept {
         return lo.capacity() * sizeof(uint32_t) + hi.capacity() * sizeof(uint32_t);
-    }
-
-    [[nodiscard]] static const HeavyKeeperDecayLut& default_instance() {
-        static const HeavyKeeperDecayLut instance(1.08);
-        return instance;
     }
 };
 
@@ -185,10 +207,9 @@ public:
         }
 
         if (decay_parameter == decay_base) {
-            const auto& def = detail::HeavyKeeperDecayLut::default_instance();
-            lut_lo_ = def.lo.data();
-            lut_hi_ = def.hi.data();
-            zero_cutoff_ = def.zero_cutoff;
+            lut_lo_ = detail::kHeavyKeeperDefaultLut.data();
+            lut_hi_ = nullptr;
+            zero_cutoff_ = static_cast<uint32_t>(detail::kHeavyKeeperDefaultCutoff);
         } else {
             custom_lut_ = std::make_shared<const detail::HeavyKeeperDecayLut>(decay_parameter);
             lut_lo_ = custom_lut_->lo.data();
