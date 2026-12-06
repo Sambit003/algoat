@@ -67,7 +67,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND NOT CMAKE_CROSSCOMPILING)
             }
         " ALGOAT_HOST_HAS_AVX512)
         unset(CMAKE_REQUIRED_FLAGS)
-        if(ALGOAT_HOST_HAS_AVX512)
+        # Avoid GCC 14 AVX-512 auto-vectorization miscompilation under -O3 (fixed in GCC 15).
+        if(ALGOAT_HOST_HAS_AVX512 AND NOT (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "15.0"))
             add_compile_options("-mavx512f" "-mavx512vl" "-mavx512dq" "-mavx512bw")
         endif()
     endif()
