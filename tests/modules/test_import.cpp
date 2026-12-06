@@ -646,3 +646,24 @@ TEST(ModuleImportTest, SketchesCountSketchExport) {
     cs_str.clear();
     EXPECT_EQ(cs_str.estimate("flow_x"), 0LL);
 }
+
+TEST(ModuleImportTest, SuccinctTreesExport) {
+    const std::vector<std::size_t> degrees = {2, 2, 1, 0, 0, 0};
+    algoat::LOUDSTree louds{std::span<const std::size_t>{degrees}};
+    EXPECT_EQ(louds.node_count(), 6U);
+    EXPECT_EQ(louds.first_child(0), 1U);
+    EXPECT_EQ(louds.next_sibling(1), 2U);
+    EXPECT_EQ(louds.parent(5), 2U);
+    EXPECT_EQ(louds.degree(0), 2U);
+    EXPECT_GT(louds.size_in_bytes(), 0U);
+
+    algoat::succinct::BPTree bp{"((()())(()))"};
+    EXPECT_EQ(bp.node_count(), 6U);
+    EXPECT_EQ(bp.find_close(0), 11U);
+    EXPECT_EQ(bp.find_open(11), 0U);
+    EXPECT_EQ(bp.parent(3), 1U);
+    EXPECT_EQ(bp.subtree_size(1), 3U);
+    EXPECT_EQ(bp.depth(5), 2U);
+    EXPECT_EQ(bp.lca(2, 3), 1U);
+    EXPECT_EQ(bp.lca(2, 5), 0U);
+}

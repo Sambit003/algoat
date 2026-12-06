@@ -230,6 +230,8 @@ template <typename KeyType = std::uint64_t, std::size_t K = 100, std::size_t Dep
 using HeavyKeeper = algoat::sketches::HeavyKeeper<KeyType, K, Depth, Width>;
 template <typename KeyType = std::uint64_t, std::size_t Depth = 5, std::size_t Width = 2048>
 using CountSketch = algoat::sketches::CountSketch<KeyType, Depth, Width>;
+using LOUDSTree = algoat::succinct::LOUDSTree;
+using BPTree = algoat::succinct::BPTree;
 
 namespace graph {
 using algoat::graph::betweenness_centrality;
@@ -593,8 +595,10 @@ using algoat::hash::XxHash3Hasher;
 } // namespace hash
 
 namespace succinct {
+using algoat::succinct::BPTree;
 using algoat::succinct::FMIndex;
 using algoat::succinct::FMIndexConfig;
+using algoat::succinct::LOUDSTree;
 using algoat::succinct::RankSelectBitVector;
 using algoat::succinct::RoaringBitmap;
 using algoat::succinct::WaveletMatrix;
