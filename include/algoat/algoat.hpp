@@ -141,6 +141,7 @@ using graph::LinkCutTree;
 using graph::louvain_community;
 using graph::NetworkSimplex;
 using sketches::CountingQuotientFilter;
+using sketches::CountSketch;
 using sketches::HeavyKeeper;
 using sketches::QuotientFilter;
 #endif

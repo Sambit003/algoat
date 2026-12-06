@@ -628,3 +628,21 @@ TEST(ModuleImportTest, SketchesHeavyKeeperExport) {
     EXPECT_EQ(hk_str.estimate("elephant"), 500ULL);
     EXPECT_GT(hk_str.size_in_bytes(), 0U);
 }
+
+TEST(ModuleImportTest, SketchesCountSketchExport) {
+    algoat::CountSketch<std::uint64_t, 5, 2048> cs_a;
+    algoat::CountSketch<std::uint64_t, 5, 2048> cs_b;
+    cs_a.update(42ULL, 100);
+    cs_b.update(42ULL, -30);
+    EXPECT_EQ(cs_a.estimate(42ULL), 100LL);
+    EXPECT_DOUBLE_EQ(cs_a.estimate_f2(), 10000.0);
+    EXPECT_DOUBLE_EQ(cs_a.inner_product(cs_b), -3000.0);
+    cs_a.merge(cs_b);
+    EXPECT_EQ(cs_a.estimate(42ULL), 70LL);
+
+    algoat::sketches::CountSketch<std::string, 5, 256> cs_str;
+    cs_str.update("flow_x", 25);
+    EXPECT_EQ(cs_str.estimate("flow_x"), 25LL);
+    cs_str.clear();
+    EXPECT_EQ(cs_str.estimate("flow_x"), 0LL);
+}
