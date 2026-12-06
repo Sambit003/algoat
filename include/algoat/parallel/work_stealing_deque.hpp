@@ -64,7 +64,9 @@ template <typename T> struct WsdSlotStorage {
 };
 
 /// True when Task can be stored directly inside a lock-free std::atomic<Task> ring slot.
-template <typename T, bool IsCandidate = std::is_trivially_copyable_v<T> &&
+template <typename T, bool IsCandidate = (sizeof(T) <= sizeof(void*)) &&
+                                         (alignof(T) <= alignof(void*)) &&
+                                         std::is_trivially_copyable_v<T> &&
                                          std::is_copy_constructible_v<T> &&
                                          std::is_copy_assignable_v<T> &&
                                          std::is_move_constructible_v<T> &&
