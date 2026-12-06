@@ -7,6 +7,7 @@
 
 #include "algoat/sketches/bloom_cuckoo_filter.hpp"
 #include "algoat/sketches/count_min.hpp"
+#include "algoat/sketches/count_sketch.hpp"
 #include "algoat/sketches/heavy_keeper.hpp"
 #include "algoat/sketches/hyperloglog.hpp"
 #include "algoat/sketches/lsh.hpp"
