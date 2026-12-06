@@ -123,11 +123,24 @@ TEST(WorkStealingDequeTest, InvalidInitialCapacityThrows) {
     EXPECT_THROW((WorkStealingDeque<int>(3)), std::invalid_argument);
     EXPECT_THROW((WorkStealingDeque<int>(6)), std::invalid_argument);
     EXPECT_THROW((WorkStealingDeque<int>(100)), std::invalid_argument);
+    EXPECT_THROW((WorkStealingDeque<int>(std::size_t{1} << 63U)), std::invalid_argument);
 
     WorkStealingDeque<int> default_dq;
     EXPECT_EQ(default_dq.capacity(), 64U);
     EXPECT_TRUE(default_dq.empty());
     EXPECT_EQ(default_dq.size(), 0U);
+}
+
+TEST(WorkStealingDequeTest, StealBackoffStepsPastMaxSpinsAndResets) {
+    StealBackoff backoff;
+    // Step past kMaxPauseSpins (1, 2, 4, 8, 16, 32, 64 -> yield branch)
+    for (int i = 0; i < 10; ++i) {
+        backoff.pause();
+    }
+    backoff.reset();
+    backoff.pause();
+    algoat::parallel::cpu_relax();
+    SUCCEED();
 }
 
 TEST(WorkStealingDequeTest, LifoPopBottomAndFifoStealTop) {
@@ -279,6 +292,34 @@ TEST(WorkStealingDequeTest, ExceptionSafetyOnConstructAndExtract) {
         auto res = dq.pop_bottom();
         ASSERT_TRUE(res.has_value());
         EXPECT_EQ(res->value, 42);
+
+        // Throwing move during last-item pop_bottom (t == b CAS branch)
+        dq.emplace_bottom(99);
+        EXPECT_EQ(dq.size(), 1U);
+        ThrowingTask::throws_countdown = 0;
+        EXPECT_THROW((void)dq.pop_bottom(), std::runtime_error);
+        EXPECT_TRUE(dq.empty());
+
+        // Throwing construction right after grow_array leaves existing items intact
+        WorkStealingDeque<ThrowingTask> small_dq(2);
+        ThrowingTask::throws_countdown = -1;
+        small_dq.emplace_bottom(10);
+        small_dq.emplace_bottom(20);
+        EXPECT_EQ(small_dq.capacity(), 2U);
+
+        ThrowingTask::throws_countdown = 0;
+        EXPECT_THROW(small_dq.emplace_bottom(30), std::runtime_error);
+        EXPECT_EQ(small_dq.capacity(), 4U);
+        EXPECT_EQ(small_dq.size(), 2U);
+
+        ThrowingTask::throws_countdown = -1;
+        auto second = small_dq.pop_bottom();
+        ASSERT_TRUE(second.has_value());
+        EXPECT_EQ(second->value, 20);
+        auto first = small_dq.pop_bottom();
+        ASSERT_TRUE(first.has_value());
+        EXPECT_EQ(first->value, 10);
+        EXPECT_TRUE(small_dq.empty());
     }
     EXPECT_EQ(ThrowingTask::live_count, 0);
 }
@@ -630,6 +671,242 @@ TEST(WorkStealingDequeTest, MultiWorkerDivideAndConquerSchedulerSimulation) {
 
     const std::uint64_t expected = (kRangeEnd * (kRangeEnd + 1ULL)) / 2ULL;
     EXPECT_EQ(global_sum.load(std::memory_order_relaxed), expected);
+}
+
+TEST(WorkStealingDequeTest, ConcurrentDynamicResizeUnderActiveStealing) {
+#if defined(ALGOAT_TEST_HAS_TSAN) || defined(ALGOAT_TEST_HAS_ASAN) || !defined(NDEBUG)
+    constexpr std::uint64_t kCount = 40'000ULL;
+#else
+    constexpr std::uint64_t kCount = 200'000ULL;
+#endif
+    constexpr std::uint64_t kBurst = 512ULL;
+
+    // 1. Tier-1 inline atomic: start at initial_capacity = 1, burst 512 items under 6 thieves
+    {
+        constexpr std::size_t kInitCap = 1U;
+        constexpr std::size_t kThieves = 6U;
+        WorkStealingDeque<std::uint64_t> dq(kInitCap);
+        std::atomic<bool> done{false};
+        std::atomic<std::uint64_t> stolen_count{0};
+        std::atomic<std::uint64_t> stolen_xor{0};
+
+        std::vector<std::thread> thieves;
+        thieves.reserve(kThieves);
+        for (std::size_t t = 0; t < kThieves; ++t) {
+            thieves.emplace_back([&]() {
+                StealBackoff backoff;
+                std::uint64_t l_cnt = 0;
+                std::uint64_t l_xor = 0;
+                while (true) {
+                    if (!dq.empty()) {
+                        if (auto v = dq.steal_top()) {
+                            backoff.reset();
+                            ++l_cnt;
+                            l_xor ^= *v;
+                            continue;
+                        }
+                    }
+                    if (done.load(std::memory_order_acquire)) {
+                        while (auto v = dq.steal_top()) {
+                            ++l_cnt;
+                            l_xor ^= *v;
+                        }
+                        break;
+                    }
+                    backoff.pause();
+                }
+                stolen_count.fetch_add(l_cnt, std::memory_order_relaxed);
+                stolen_xor.fetch_xor(l_xor, std::memory_order_relaxed);
+            });
+        }
+
+        std::uint64_t owner_cnt = 0;
+        std::uint64_t owner_xor = 0;
+        std::uint64_t next = 0;
+        while (next < kCount) {
+            const std::uint64_t n = std::min<std::uint64_t>(kBurst, kCount - next);
+            for (std::uint64_t i = 0; i < n; ++i) {
+                dq.push_bottom(next++);
+            }
+            for (std::uint64_t i = 0; i < 16ULL; ++i) {
+                if (auto v = dq.pop_bottom()) {
+                    ++owner_cnt;
+                    owner_xor ^= *v;
+                } else {
+                    break;
+                }
+            }
+        }
+        while (auto v = dq.pop_bottom()) {
+            ++owner_cnt;
+            owner_xor ^= *v;
+        }
+        done.store(true, std::memory_order_release);
+
+        for (auto& th : thieves) {
+            th.join();
+        }
+
+        std::uint64_t expected_xor = 0;
+        for (std::uint64_t i = 0; i < kCount; ++i) {
+            expected_xor ^= i;
+        }
+        EXPECT_GT(dq.capacity(), kInitCap);
+        EXPECT_TRUE(dq.empty());
+        EXPECT_EQ(owner_cnt + stolen_count.load(std::memory_order_relaxed), kCount);
+        EXPECT_EQ(owner_xor ^ stolen_xor.load(std::memory_order_relaxed), expected_xor);
+    }
+
+    // 2. Tier-2 recycled boxed pool: start at initial_capacity = 2, burst 512 items under 4 thieves
+    LifetimeTracked::live_count.store(0, std::memory_order_relaxed);
+    {
+        constexpr std::size_t kInitCap = 2U;
+        constexpr std::size_t kThieves = 4U;
+        WorkStealingDeque<LifetimeTracked> dq(kInitCap);
+        std::atomic<bool> done{false};
+        std::atomic<std::uint64_t> stolen_cnt{0};
+        std::atomic<std::uint64_t> stolen_sum{0};
+
+        std::vector<std::thread> thieves;
+        thieves.reserve(kThieves);
+        for (std::size_t t = 0; t < kThieves; ++t) {
+            thieves.emplace_back([&]() {
+                StealBackoff backoff;
+                std::uint64_t l_cnt = 0;
+                std::uint64_t l_sum = 0;
+                while (true) {
+                    if (!dq.empty()) {
+                        if (auto v = dq.steal_top()) {
+                            backoff.reset();
+                            ++l_cnt;
+                            l_sum += v->value;
+                            continue;
+                        }
+                    }
+                    if (done.load(std::memory_order_acquire)) {
+                        while (auto v = dq.steal_top()) {
+                            ++l_cnt;
+                            l_sum += v->value;
+                        }
+                        break;
+                    }
+                    backoff.pause();
+                }
+                stolen_cnt.fetch_add(l_cnt, std::memory_order_relaxed);
+                stolen_sum.fetch_add(l_sum, std::memory_order_relaxed);
+            });
+        }
+
+        std::uint64_t owner_cnt = 0;
+        std::uint64_t owner_sum = 0;
+        std::uint64_t next = 1ULL;
+        while (next <= kCount) {
+            const std::uint64_t n = std::min<std::uint64_t>(kBurst, kCount - next + 1ULL);
+            for (std::uint64_t i = 0; i < n; ++i) {
+                dq.emplace_bottom(next++);
+            }
+            for (std::uint64_t i = 0; i < 16ULL; ++i) {
+                if (auto v = dq.pop_bottom()) {
+                    ++owner_cnt;
+                    owner_sum += v->value;
+                } else {
+                    break;
+                }
+            }
+        }
+        while (auto v = dq.pop_bottom()) {
+            ++owner_cnt;
+            owner_sum += v->value;
+        }
+        done.store(true, std::memory_order_release);
+
+        for (auto& th : thieves) {
+            th.join();
+        }
+
+        const std::uint64_t expected_sum = (kCount * (kCount + 1ULL)) / 2ULL;
+        EXPECT_GT(dq.capacity(), kInitCap);
+        EXPECT_TRUE(dq.empty());
+        EXPECT_EQ(owner_cnt + stolen_cnt.load(std::memory_order_relaxed), kCount);
+        EXPECT_EQ(owner_sum + stolen_sum.load(std::memory_order_relaxed), expected_sum);
+    }
+    EXPECT_EQ(LifetimeTracked::live_count.load(std::memory_order_relaxed), 0);
+}
+
+TEST(WorkStealingDequeTest, ConcurrentMoveOnlyUniquePtrStealing) {
+#if defined(ALGOAT_TEST_HAS_TSAN) || defined(ALGOAT_TEST_HAS_ASAN) || !defined(NDEBUG)
+    constexpr std::uint64_t kCount = 20'000ULL;
+#else
+    constexpr std::uint64_t kCount = 100'000ULL;
+#endif
+    constexpr std::size_t kInitCap = 2U;
+    constexpr std::size_t kThieves = 4U;
+
+    WorkStealingDeque<std::unique_ptr<std::uint64_t>> dq(kInitCap);
+    std::atomic<bool> done{false};
+    std::atomic<std::uint64_t> stolen_cnt{0};
+    std::atomic<std::uint64_t> stolen_sum{0};
+
+    std::vector<std::thread> thieves;
+    thieves.reserve(kThieves);
+    for (std::size_t t = 0; t < kThieves; ++t) {
+        thieves.emplace_back([&]() {
+            StealBackoff backoff;
+            std::uint64_t l_cnt = 0;
+            std::uint64_t l_sum = 0;
+            while (true) {
+                if (!dq.empty()) {
+                    if (auto ptr = dq.steal_top()) {
+                        backoff.reset();
+                        ASSERT_NE(*ptr, nullptr);
+                        l_sum += **ptr;
+                        ++l_cnt;
+                        continue;
+                    }
+                }
+                if (done.load(std::memory_order_acquire)) {
+                    while (auto ptr = dq.steal_top()) {
+                        ASSERT_NE(*ptr, nullptr);
+                        l_sum += **ptr;
+                        ++l_cnt;
+                    }
+                    break;
+                }
+                backoff.pause();
+            }
+            stolen_cnt.fetch_add(l_cnt, std::memory_order_relaxed);
+            stolen_sum.fetch_add(l_sum, std::memory_order_relaxed);
+        });
+    }
+
+    std::uint64_t owner_cnt = 0;
+    std::uint64_t owner_sum = 0;
+    for (std::uint64_t i = 1ULL; i <= kCount; ++i) {
+        dq.push_bottom(std::make_unique<std::uint64_t>(i));
+        if ((i & 15ULL) == 0ULL) {
+            if (auto ptr = dq.pop_bottom()) {
+                ASSERT_NE(*ptr, nullptr);
+                owner_sum += **ptr;
+                ++owner_cnt;
+            }
+        }
+    }
+    while (auto ptr = dq.pop_bottom()) {
+        ASSERT_NE(*ptr, nullptr);
+        owner_sum += **ptr;
+        ++owner_cnt;
+    }
+    done.store(true, std::memory_order_release);
+
+    for (auto& th : thieves) {
+        th.join();
+    }
+
+    const std::uint64_t expected_sum = (kCount * (kCount + 1ULL)) / 2ULL;
+    EXPECT_GT(dq.capacity(), kInitCap);
+    EXPECT_TRUE(dq.empty());
+    EXPECT_EQ(owner_cnt + stolen_cnt.load(std::memory_order_relaxed), kCount);
+    EXPECT_EQ(owner_sum + stolen_sum.load(std::memory_order_relaxed), expected_sum);
 }
 
 } // namespace

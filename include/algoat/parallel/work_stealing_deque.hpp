@@ -27,6 +27,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 namespace algoat::parallel {
 
 namespace detail {
@@ -63,8 +67,10 @@ template <typename T> struct WsdSlotStorage {
 template <typename T, bool IsCandidate = std::is_trivially_copyable_v<T> &&
                                          std::is_copy_constructible_v<T> &&
                                          std::is_copy_assignable_v<T> &&
+                                         std::is_move_constructible_v<T> &&
+                                         std::is_move_assignable_v<T> &&
                                          std::is_trivially_destructible_v<T> &&
-                                         std::is_default_constructible_v<T>>
+                                         std::is_nothrow_default_constructible_v<T>>
 struct InlineAtomicTaskTrait : std::false_type {};
 
 template <typename T>
@@ -79,11 +85,19 @@ struct EmptyPoolState {};
 } // namespace detail
 
 /**
- * @brief Emits a hardware spin-wait hint (`PAUSE` on x86, `YIELD` on ARM64) without pulling in
- * `<immintrin.h>` (preserving C++20 module BMI portability across GCC, Clang, and MSVC).
+ * @brief Emits a hardware spin-wait hint (`PAUSE` on x86, `YIELD` on ARM64) across GCC, Clang,
+ * and MSVC while preserving C++20 module BMI portability.
  */
 inline void cpu_relax() noexcept {
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+#if defined(_MSC_VER)
+#if defined(_M_X64) || defined(_M_IX86)
+    _mm_pause();
+#elif defined(_M_ARM64)
+    __yield();
+#else
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+#endif
+#elif (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
     __builtin_ia32_pause();
 #elif defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
     __asm__ __volatile__("yield" ::: "memory");
@@ -138,15 +152,18 @@ public:
                   "Task must be a non-const object type");
     static_assert(std::is_nothrow_destructible_v<Task>, "Task must be nothrow destructible");
 
+    static constexpr std::size_t kMaxCapacity = std::size_t{1} << 62U;
+
     /**
      * @brief Constructs a dynamic work-stealing deque with the given initial capacity.
-     * @param initial_capacity Initial power-of-two slot capacity (default: 64).
-     * @throws std::invalid_argument If @p initial_capacity is 0 or not a power of two.
+     * @param initial_capacity Initial power-of-two slot capacity in [1, 2^62] (default: 64).
+     * @throws std::invalid_argument If @p initial_capacity is 0, not a power of two, or > 2^62.
      */
     explicit WorkStealingDeque(std::size_t initial_capacity = 64) {
-        if (initial_capacity == 0 || (initial_capacity & (initial_capacity - 1)) != 0) {
+        if (initial_capacity == 0 || initial_capacity > kMaxCapacity ||
+            (initial_capacity & (initial_capacity - 1)) != 0) {
             throw std::invalid_argument(
-                "WorkStealingDeque initial_capacity must be a non-zero power of 2");
+                "WorkStealingDeque initial_capacity must be a power of 2 in [1, 2^62]");
         }
 
         auto initial_arr = std::make_unique<CircularArray>(initial_capacity);
@@ -189,7 +206,7 @@ public:
         const std::int64_t t = top_.load(std::memory_order_acquire);
         CircularArray* a = array_.load(std::memory_order_relaxed);
 
-        if (b - t > static_cast<std::int64_t>(a->capacity()) - 1) {
+        if (b - t >= static_cast<std::int64_t>(a->capacity())) {
             a = grow_array(a, t, b);
         }
 
@@ -251,7 +268,7 @@ public:
             if constexpr (kInlineTask) {
                 return std::optional<Task>{raw};
             } else {
-                return std::optional<Task>{pool_.extract_owner_node(raw)};
+                return pool_.extract_owner_node(raw);
             }
         }
 
@@ -292,7 +309,7 @@ public:
         if constexpr (kInlineTask) {
             return std::optional<Task>{raw};
         } else {
-            return std::optional<Task>{pool_.extract_stolen_node(raw)};
+            return pool_.extract_stolen_node(raw);
         }
     }
 
@@ -381,7 +398,7 @@ private:
 
         [[nodiscard]] std::unique_ptr<CircularArray> grow(std::int64_t top,
                                                           std::int64_t bottom) const {
-            if (capacity_ > (~std::size_t{0} / 2U)) {
+            if (capacity_ > (kMaxCapacity / 2U)) {
                 throw std::bad_array_new_length();
             }
             auto expanded = std::make_unique<CircularArray>(capacity_ * 2U);
@@ -429,7 +446,7 @@ private:
             return node;
         }
 
-        Task extract_owner_node(TaskNode* node) {
+        std::optional<Task> extract_owner_node(TaskNode* node) {
             struct RecycleGuard {
                 TaskNode* n;
                 TaskNode*& free_head;
@@ -439,10 +456,10 @@ private:
                     free_head = n;
                 }
             } guard{node, owner_free_list_};
-            return std::move(*node->storage.ptr());
+            return std::optional<Task>{std::in_place, std::move(*node->storage.ptr())};
         }
 
-        Task extract_stolen_node(TaskNode* node) {
+        std::optional<Task> extract_stolen_node(TaskNode* node) {
             struct ReturnGuard {
                 TaskNode* n;
                 std::atomic<TaskNode*>& ret_head;
@@ -456,7 +473,7 @@ private:
                     }
                 }
             } guard{node, returned_nodes_};
-            return std::move(*node->storage.ptr());
+            return std::optional<Task>{std::in_place, std::move(*node->storage.ptr())};
         }
 
     private:
@@ -514,13 +531,14 @@ private:
         };
 
         void allocate_slab(std::size_t count) {
-            slabs_.reserve(slabs_.size() + 1U);
             Slab slab(count);
-            for (std::size_t i = 0; i < count; ++i) {
-                slab.nodes[i].next = owner_free_list_;
-                owner_free_list_ = &slab.nodes[i];
+            TaskNode* first = &slab.nodes[0];
+            for (std::size_t i = 0; i + 1U < count; ++i) {
+                slab.nodes[i].next = &slab.nodes[i + 1U];
             }
+            slab.nodes[count - 1U].next = owner_free_list_;
             slabs_.push_back(std::move(slab));
+            owner_free_list_ = first;
         }
 
         alignas(detail::kWsdCacheLineSize) TaskNode* owner_free_list_{nullptr};
@@ -532,10 +550,10 @@ private:
     using PoolStorage = std::conditional_t<kInlineTask, detail::EmptyPoolState, BoxedNodePool>;
 
     CircularArray* grow_array(CircularArray* current, std::int64_t top, std::int64_t bottom) {
-        retired_arrays_.reserve(retired_arrays_.size() + 1U);
         std::unique_ptr<CircularArray> expanded = current->grow(top, bottom);
+        retired_arrays_.push_back(nullptr);
+        retired_arrays_.back().reset(current);
         CircularArray* raw_expanded = expanded.release();
-        retired_arrays_.emplace_back(current);
         array_.store(raw_expanded, std::memory_order_release);
         return raw_expanded;
     }
