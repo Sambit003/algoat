@@ -688,3 +688,25 @@ TEST(ModuleImportTest, ParallelRingBufferExport) {
     EXPECT_EQ(val, 42ULL);
     EXPECT_TRUE(mpmc.empty());
 }
+
+TEST(ModuleImportTest, ParallelWorkStealingDequeExport) {
+    algoat::WorkStealingDeque<int> dq(4);
+    dq.push_bottom(10);
+    dq.push_bottom(20);
+    dq.push_bottom(30);
+    EXPECT_EQ(dq.steal_top(), 10);
+    EXPECT_EQ(dq.pop_bottom(), 30);
+    EXPECT_EQ(dq.pop_bottom(), 20);
+    EXPECT_TRUE(dq.empty());
+
+    algoat::parallel::WorkStealingDeque<std::string> dq_str(4);
+    dq_str.push_bottom("task_a");
+    auto stolen = dq_str.steal_top();
+    ASSERT_TRUE(stolen.has_value());
+    EXPECT_EQ(*stolen, "task_a");
+
+    algoat::StealBackoff backoff;
+    backoff.pause();
+    backoff.reset();
+    algoat::parallel::cpu_relax();
+}
