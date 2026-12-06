@@ -305,8 +305,10 @@ private:
     alignas(detail::kCacheLineSize) std::atomic<std::size_t> tail_{0};
     std::size_t cached_head_{0};
 
-    // Cache-line isolated slot storage
-    alignas(detail::kCacheLineSize) std::array<detail::SlotStorage<T>, Capacity> storage_{};
+    // Cache-line isolated slot storage (respects over-aligned T per C++20 [dcl.align])
+    static constexpr std::size_t kStorageAlign =
+        (detail::kCacheLineSize > alignof(T)) ? detail::kCacheLineSize : alignof(T);
+    alignas(kStorageAlign) std::array<detail::SlotStorage<T>, Capacity> storage_{};
 };
 
 /**
@@ -488,7 +490,10 @@ public:
     }
 
 private:
-    struct alignas(detail::kCacheLineSize) Cell {
+    static constexpr std::size_t kCellAlign =
+        (detail::kCacheLineSize > alignof(T)) ? detail::kCacheLineSize : alignof(T);
+
+    struct alignas(kCellAlign) Cell {
         std::atomic<std::size_t> sequence;
         detail::SlotStorage<T> storage;
 
