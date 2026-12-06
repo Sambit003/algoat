@@ -47,7 +47,8 @@ TEST(RingBufferPBT, SPSCMatchesBoundedDequeModel) {
                               batch[i] = val + static_cast<std::int32_t>(i);
                           }
                           const std::size_t expected = std::min(n, kCap - oracle.size());
-                          const std::size_t pushed = q.push_bulk(std::span<const std::int32_t>{batch});
+                          const std::size_t pushed =
+                              q.push_bulk(std::span<const std::int32_t>{batch});
                           RC_ASSERT(pushed == expected);
                           for (std::size_t i = 0; i < pushed; ++i) {
                               oracle.push_back(batch[i]);

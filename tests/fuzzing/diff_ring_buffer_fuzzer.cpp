@@ -20,8 +20,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
         for (std::size_t i = 0; i + 1U < size; i += 2U) {
             const std::uint8_t op = data[i] % 4U;
-            const std::uint16_t val =
-                static_cast<std::uint16_t>((static_cast<std::uint16_t>(data[i]) << 8U) | data[i + 1U]);
+            const std::uint16_t val = static_cast<std::uint16_t>(
+                (static_cast<std::uint16_t>(data[i]) << 8U) | data[i + 1U]);
 
             if (op == 0U) {
                 const bool ok = q.try_push(val);
@@ -88,8 +88,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
         for (std::size_t i = 1; i + 1U < size; i += 2U) {
             const bool is_push = (data[i] & 1U) == 0U;
-            const std::uint16_t val =
-                static_cast<std::uint16_t>((static_cast<std::uint16_t>(data[i]) << 8U) | data[i + 1U]);
+            const std::uint16_t val = static_cast<std::uint16_t>(
+                (static_cast<std::uint16_t>(data[i]) << 8U) | data[i + 1U]);
 
             if (is_push) {
                 const bool ok = q.try_push(val);

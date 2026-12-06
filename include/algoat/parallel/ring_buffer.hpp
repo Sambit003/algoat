@@ -181,10 +181,14 @@ public:
         const std::size_t first_chunk = std::min(count, Capacity - start_idx);
         const std::size_t second_chunk = count - first_chunk;
 
-        if constexpr (std::is_trivially_copyable_v<T>) {
-            std::memcpy(storage_[start_idx].data, items.data(), first_chunk * sizeof(T));
+        if constexpr (std::is_trivially_copyable_v<T> &&
+                      std::is_trivially_copy_constructible_v<T>) {
+            static_assert(sizeof(detail::SlotStorage<T>) == sizeof(T));
+            std::memcpy(static_cast<void*>(storage_.data() + start_idx), items.data(),
+                        first_chunk * sizeof(T));
             if (second_chunk > 0) {
-                std::memcpy(storage_[0].data, items.data() + first_chunk, second_chunk * sizeof(T));
+                std::memcpy(static_cast<void*>(storage_.data()), items.data() + first_chunk,
+                            second_chunk * sizeof(T));
             }
         } else {
             std::size_t constructed = 0;
@@ -234,10 +238,14 @@ public:
         const std::size_t first_chunk = std::min(count, Capacity - start_idx);
         const std::size_t second_chunk = count - first_chunk;
 
-        if constexpr (std::is_trivially_copyable_v<T>) {
-            std::memcpy(items.data(), storage_[start_idx].data, first_chunk * sizeof(T));
+        if constexpr (std::is_trivially_copyable_v<T> &&
+                      std::is_trivially_move_assignable_v<T>) {
+            static_assert(sizeof(detail::SlotStorage<T>) == sizeof(T));
+            std::memcpy(items.data(), static_cast<const void*>(storage_.data() + start_idx),
+                        first_chunk * sizeof(T));
             if (second_chunk > 0) {
-                std::memcpy(items.data() + first_chunk, storage_[0].data, second_chunk * sizeof(T));
+                std::memcpy(items.data() + first_chunk, static_cast<const void*>(storage_.data()),
+                            second_chunk * sizeof(T));
             }
         } else {
             std::size_t consumed = 0;
@@ -274,7 +282,11 @@ public:
     [[nodiscard]] std::size_t size() const noexcept {
         const std::size_t tail = tail_.load(std::memory_order_acquire);
         const std::size_t head = head_.load(std::memory_order_acquire);
-        return (head >= tail) ? (head - tail) : 0;
+        if (head <= tail) {
+            return 0;
+        }
+        const std::size_t diff = head - tail;
+        return std::min(diff, Capacity);
     }
 
     /// @brief Returns the compile-time fixed capacity of the ring buffer.
@@ -323,8 +335,11 @@ public:
             throw std::invalid_argument("MPMCQueue capacity must be a power of 2 >= 2");
         }
 
+        if (capacity_ > (~std::size_t{0} / sizeof(Cell))) {
+            throw std::bad_array_new_length();
+        }
         const std::size_t bytes = capacity_ * sizeof(Cell);
-        void* raw = ::operator new(bytes, std::align_val_t{detail::kCacheLineSize});
+        void* raw = ::operator new(bytes, std::align_val_t{alignof(Cell)});
         buffer_ = static_cast<Cell*>(raw);
 
         for (std::size_t i = 0; i < capacity_; ++i) {
@@ -352,7 +367,7 @@ public:
             for (std::size_t i = 0; i < capacity_; ++i) {
                 std::destroy_at(&buffer_[i]);
             }
-            ::operator delete(buffer_, std::align_val_t{detail::kCacheLineSize});
+            ::operator delete(buffer_, std::align_val_t{alignof(Cell)});
             buffer_ = nullptr;
         }
     }
@@ -368,8 +383,18 @@ public:
      */
     template <typename... Args>
     bool try_emplace(Args&&... args) noexcept(std::is_nothrow_constructible_v<T, Args...>) {
-        if constexpr (!std::is_nothrow_constructible_v<T, Args...> &&
-                      std::is_nothrow_move_constructible_v<T>) {
+        static_assert(std::is_nothrow_constructible_v<T, Args...> ||
+                          std::is_nothrow_move_constructible_v<T>,
+                      "MPMCQueue::try_emplace requires T to be nothrow-constructible from Args... "
+                      "or nothrow-move-constructible to avoid wedging a claimed slot on throw");
+        if constexpr (!std::is_nothrow_constructible_v<T, Args...>) {
+            // Fast pre-check so we don't pay for staging construction/allocation when full.
+            const std::size_t pos = enqueue_pos_.load(std::memory_order_relaxed);
+            const std::size_t seq =
+                buffer_[pos & buffer_mask_].sequence.load(std::memory_order_acquire);
+            if (static_cast<std::ptrdiff_t>(seq) - static_cast<std::ptrdiff_t>(pos) < 0) {
+                return false;
+            }
             // Materialize outside the CAS claim so a throwing constructor cannot leave a claimed
             // slot unpublished.
             T staged(std::forward<Args>(args)...);
