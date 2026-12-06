@@ -436,6 +436,16 @@ public:
                (select0_samples_.size() * sizeof(uint32_t));
     }
 
+    /// \brief Returns a read-only view of the underlying packed 64-bit words.
+    [[nodiscard]] std::span<const uint64_t> words() const noexcept {
+        return words_;
+    }
+
+    /// \brief Total memory footprint in bytes (raw bitvector words + Poppy index + select samples).
+    [[nodiscard]] size_t size_in_bytes() const noexcept {
+        return (words_.size() * sizeof(uint64_t)) + total_index_bytes();
+    }
+
     /// \brief Total index memory in bytes (Poppy directory + select sampling).
     [[nodiscard]] size_t total_index_bytes() const noexcept {
         return (l0_.size() * sizeof(uint64_t)) + (l1l2_.size() * sizeof(uint64_t)) +
