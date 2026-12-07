@@ -15,6 +15,7 @@ add_library(algoat
     strings/substring_search.cpp
     succinct/wavelet_matrix.cpp
     dp/aho_corasick.cpp
+    parallel/parallel_pool.cpp
 )
 
 target_include_directories(algoat
