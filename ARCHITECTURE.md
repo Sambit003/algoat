@@ -240,6 +240,12 @@ Located in [`include/algoat/parallel/parallel_scan.hpp`](include/algoat/parallel
 - **Hardware-Aware Cache Tiling & SIMD Fast Paths**: Queries `HardwareTopology::instance().l2_cache_size()` to size tiles dynamically to fit inside L2 cache for any `sizeof(T)`, with AVX2 and ARM NEON vectorized tile reduction and in-register prefix scan kernels for 32-bit and 64-bit integer addition.
 - **Parallel Stream Compaction (`parallel_filter`)**: Evaluates the predicate strictly once per element into a compact 1-byte flag buffer, computes exact scatter offsets via the Blelloch exclusive scan over per-tile match counts, and scatters matching elements in parallel while preserving input order (with automatic bucketed fallback for non-default-constructible types).
 
+### 4.11 Product Quantization & Asymmetric Distance Computation (`product_quantizer.hpp`)
+Located in [`include/algoat/ann/product_quantizer.hpp`](include/algoat/ann/product_quantizer.hpp).
+- **Subspace Decomposition & $32\times$ Compression (`ProductQuantizer`)**: Implements Jégou, Douze, & Schmid (IEEE TPAMI 2011) by partitioning $D$-dimensional float32 vectors into $M$ orthogonal $d$-dimensional subspaces and quantizing each into $K \in [1, 256]$ centroids via Lloyd's $k$-means (`128` floats = `512 B` compressed into `16 B`).
+- **Subspace-Parallel SoA SIMD Training**: Reuses `algoat::parallel::detail::ParallelWorkerPool` to train all $M$ subspaces concurrently with dynamic work-stealing, packs subspace slices into contiguous L1/L2-friendly buffers, and evaluates 8 centroids per register in AVX2 (`_mm256_fnmadd_ps` + branchless `_mm256_blendv_ps`) or 4 per register in ARM NEON (`vfmsq_f32`) over a transposed SoA centroid matrix, paired with FAISS-style empty-cluster splitting and early convergence exit (training $10^5$ 128-D vectors in $< 1\text{ s}$).
+- **L1-Resident ADC & Quick-ADC (`PrecomputedTable`)**: Stores the $M \times 256$ query distance table with power-of-two stride 256 (`16 KiB` for $M = 16$, resident in L1D cache) and evaluates squared L2 distances with 4-way unrolled accumulators at $> 200\text{M}$ vector distances/sec/core, plus an AVX2 `_mm256_shuffle_epi8` (`vpshufb`) Quick-ADC batch kernel for 4-bit ($K \le 16$) codes.
+
 ---
 
 ## 5. Adding New Algorithms: Extensible Domain Architecture Guide
