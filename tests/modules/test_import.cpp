@@ -710,3 +710,18 @@ TEST(ModuleImportTest, ParallelWorkStealingDequeExport) {
     backoff.reset();
     algoat::parallel::cpu_relax();
 }
+
+TEST(ModuleImportTest, SuccinctRIndexExport) {
+    algoat::RIndex r_idx{"banana_banana"};
+    EXPECT_EQ(r_idx.text_length(), 13U);
+    EXPECT_GT(r_idx.run_count(), 0U);
+    EXPECT_GT(r_idx.size_in_bytes(), 0U);
+    EXPECT_EQ(r_idx.count("ana"), 4U);
+    EXPECT_EQ(r_idx.locate("ana"), (std::vector<std::size_t>{1, 3, 8, 10}));
+    EXPECT_EQ(r_idx.extract(7, 6), "banana");
+
+    algoat::succinct::RIndex r_sub{"abracadabra"};
+    EXPECT_EQ(r_sub.count("abra"), 2U);
+    EXPECT_EQ(r_sub.locate("abra"), (std::vector<std::size_t>{0, 7}));
+    EXPECT_EQ(r_sub.extract(4, 5), "cadab");
+}
