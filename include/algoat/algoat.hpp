@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include "algoat/ann/ann.hpp"
 #include "algoat/core/config.hpp"
 #include "algoat/core/config_manager.hpp"
 #include "algoat/core/dispatcher.hpp"
@@ -105,6 +106,8 @@ using geometry::Polygon;
 using geometry::Polygon2D;
 using geometry::PolygonInclusion;
 #ifndef ALGOAT_BUILDING_MODULE
+using ann::PQConfig;
+using ann::ProductQuantizer;
 using geometry::bentley_ottmann;
 using geometry::BooleanOp;
 using geometry::BooleanPolygon;
