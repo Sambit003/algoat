@@ -162,6 +162,9 @@ algoat_add_test(test_ring_buffer parallel/test_ring_buffer.cpp)
 algoat_add_test(test_work_stealing_deque parallel/test_work_stealing_deque.cpp)
 algoat_add_test(test_parallel_scan parallel/test_parallel_scan.cpp)
 
+# ANN tests
+algoat_add_test(test_product_quantizer ann/test_product_quantizer.cpp)
+
 # C-ABI tests
 algoat_add_test(test_algoat_c c_api/test_algoat_c.cpp)
 
@@ -221,6 +224,7 @@ add_executable(test_scratch_buffer_invariants pbt/test_scratch_buffer_invariants
 add_executable(test_ring_buffer_invariants pbt/test_ring_buffer_invariants.cpp)
 add_executable(test_work_stealing_deque_invariants pbt/test_work_stealing_deque_invariants.cpp)
 add_executable(test_parallel_scan_invariants pbt/test_parallel_scan_invariants.cpp)
+add_executable(test_product_quantizer_invariants pbt/test_product_quantizer_invariants.cpp)
 target_link_libraries(test_searching_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
 gtest_discover_tests(test_searching_invariants DISCOVERY_MODE PRE_TEST)
 target_link_libraries(test_sorting_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
@@ -332,6 +336,8 @@ target_link_libraries(test_work_stealing_deque_invariants PRIVATE algoat GTest::
 gtest_discover_tests(test_work_stealing_deque_invariants DISCOVERY_MODE PRE_TEST)
 target_link_libraries(test_parallel_scan_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
 gtest_discover_tests(test_parallel_scan_invariants DISCOVERY_MODE PRE_TEST)
+target_link_libraries(test_product_quantizer_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
+gtest_discover_tests(test_product_quantizer_invariants DISCOVERY_MODE PRE_TEST)
 
 # Fuzzing Tests
 if(ALGOAT_ENABLE_FUZZING)
@@ -559,6 +565,10 @@ if(ALGOAT_ENABLE_FUZZING)
     target_link_libraries(diff_parallel_scan_fuzzer PRIVATE algoat)
     target_compile_options(diff_parallel_scan_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
     target_link_options(diff_parallel_scan_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
+    add_executable(diff_product_quantizer_fuzzer fuzzing/diff_product_quantizer_fuzzer.cpp)
+    target_link_libraries(diff_product_quantizer_fuzzer PRIVATE algoat)
+    target_compile_options(diff_product_quantizer_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
+    target_link_options(diff_product_quantizer_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
 endif()
 
 # Negative compilation tests (static_assert failure verification)
