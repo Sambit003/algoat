@@ -725,3 +725,17 @@ TEST(ModuleImportTest, SuccinctRIndexExport) {
     EXPECT_EQ(r_sub.locate("abra"), (std::vector<std::size_t>{0, 7}));
     EXPECT_EQ(r_sub.extract(4, 5), "cadab");
 }
+
+TEST(ModuleImportTest, ParallelScanAndFilterExport) {
+    std::vector<int> data = {1, 2, 3, 4, 5};
+    algoat::parallel_scan(data.begin(), data.end(), std::plus<>{}, 0, algoat::ScanType::Inclusive);
+    EXPECT_EQ(data, (std::vector<int>{1, 3, 6, 10, 15}));
+
+    std::vector<int> out(5, 0);
+    algoat::parallel::parallel_scan_copy(data.begin(), data.end(), out.begin(), std::plus<>{}, 10,
+                                         algoat::parallel::ScanType::Exclusive);
+    EXPECT_EQ(out, (std::vector<int>{10, 11, 14, 20, 30}));
+
+    auto evens = algoat::parallel_filter(std::span<const int>{out}, [](int x) { return x % 2 == 0; });
+    EXPECT_EQ(evens, (std::vector<int>{10, 14, 20, 30}));
+}
