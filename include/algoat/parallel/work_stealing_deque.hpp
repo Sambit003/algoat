@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <new>
 #include <optional>
@@ -154,7 +155,8 @@ public:
                   "Task must be a non-const object type");
     static_assert(std::is_nothrow_destructible_v<Task>, "Task must be nothrow destructible");
 
-    static constexpr std::size_t kMaxCapacity = std::size_t{1} << 62U;
+    static constexpr std::size_t kMaxCapacity =
+        std::size_t{1} << (std::numeric_limits<std::size_t>::digits - 2U);
 
     /**
      * @brief Constructs a dynamic work-stealing deque with the given initial capacity.
