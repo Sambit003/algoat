@@ -22,6 +22,7 @@ module;
 #define ALGOAT_QUOTIENT_FILTER_SCALAR_ONLY 1
 #define ALGOAT_HEAVY_KEEPER_SCALAR_ONLY 1
 #define ALGOAT_COUNT_SKETCH_SCALAR_ONLY 1
+#define ALGOAT_PARALLEL_SCAN_SCALAR_ONLY 1
 
 // Suppress non-exported GMF `using`-declarations for non-function entities so GCC 14 emits
 // top-level `export namespace` bindings into the C++20 module CMI (PR c++/114683).
@@ -242,6 +243,10 @@ using SPSCQueue = algoat::parallel::SPSCQueue<T, Capacity>;
 template <typename T> using MPMCQueue = algoat::parallel::MPMCQueue<T>;
 template <typename Task> using WorkStealingDeque = algoat::parallel::WorkStealingDeque<Task>;
 using StealBackoff = algoat::parallel::StealBackoff;
+using ScanType = algoat::parallel::ScanType;
+using algoat::parallel::parallel_filter;
+using algoat::parallel::parallel_scan;
+using algoat::parallel::parallel_scan_copy;
 
 namespace graph {
 using algoat::graph::betweenness_centrality;
@@ -637,6 +642,10 @@ using algoat::dp::smith_waterman_score;
 namespace parallel {
 using algoat::parallel::cpu_relax;
 using algoat::parallel::MPMCQueue;
+using algoat::parallel::parallel_filter;
+using algoat::parallel::parallel_scan;
+using algoat::parallel::parallel_scan_copy;
+using algoat::parallel::ScanType;
 using algoat::parallel::SPSCQueue;
 using algoat::parallel::StealBackoff;
 using algoat::parallel::WorkStealingDeque;
