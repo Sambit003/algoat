@@ -236,6 +236,7 @@ template <typename KeyType = std::uint64_t, std::size_t Depth = 5, std::size_t W
 using CountSketch = algoat::sketches::CountSketch<KeyType, Depth, Width>;
 using LOUDSTree = algoat::succinct::LOUDSTree;
 using BPTree = algoat::succinct::BPTree;
+using RIndex = algoat::succinct::RIndex;
 template <typename T, std::size_t Capacity>
 using SPSCQueue = algoat::parallel::SPSCQueue<T, Capacity>;
 template <typename T> using MPMCQueue = algoat::parallel::MPMCQueue<T>;
@@ -609,6 +610,7 @@ using algoat::succinct::FMIndex;
 using algoat::succinct::FMIndexConfig;
 using algoat::succinct::LOUDSTree;
 using algoat::succinct::RankSelectBitVector;
+using algoat::succinct::RIndex;
 using algoat::succinct::RoaringBitmap;
 using algoat::succinct::WaveletMatrix;
 } // namespace succinct

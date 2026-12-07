@@ -151,6 +151,7 @@ using sketches::HeavyKeeper;
 using sketches::QuotientFilter;
 using succinct::BPTree;
 using succinct::LOUDSTree;
+using succinct::RIndex;
 #endif
 using geometry::Polyhedron3D;
 using geometry::Ray;
