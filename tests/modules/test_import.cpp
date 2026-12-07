@@ -736,6 +736,7 @@ TEST(ModuleImportTest, ParallelScanAndFilterExport) {
                                          algoat::parallel::ScanType::Exclusive);
     EXPECT_EQ(out, (std::vector<int>{10, 11, 14, 20, 30}));
 
-    auto evens = algoat::parallel_filter(std::span<const int>{out}, [](int x) { return x % 2 == 0; });
+    auto evens =
+        algoat::parallel_filter(std::span<const int>{out}, [](int x) { return x % 2 == 0; });
     EXPECT_EQ(evens, (std::vector<int>{10, 14, 20, 30}));
 }

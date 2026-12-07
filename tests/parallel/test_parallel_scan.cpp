@@ -1,7 +1,6 @@
 #include "algoat/parallel/parallel_scan.hpp"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +11,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -51,6 +51,18 @@ struct NonDefaultConstructible {
     bool operator==(const NonDefaultConstructible&) const = default;
 };
 
+struct DefaultConstructibleNonCopyAssignable {
+    const int id{0};
+    int value{0};
+
+    DefaultConstructibleNonCopyAssignable() = default;
+    DefaultConstructibleNonCopyAssignable(int i, int v) : id(i), value(v) {}
+    DefaultConstructibleNonCopyAssignable(const DefaultConstructibleNonCopyAssignable&) = default;
+    DefaultConstructibleNonCopyAssignable&
+    operator=(const DefaultConstructibleNonCopyAssignable&) = delete;
+    bool operator==(const DefaultConstructibleNonCopyAssignable&) const = default;
+};
+
 std::vector<std::int64_t> make_sequence(std::size_t n) {
     std::vector<std::int64_t> data(n);
     for (std::size_t i = 0U; i < n; ++i) {
@@ -88,6 +100,15 @@ TEST(ParallelScanTest, MatchesStdInclusiveAndExclusiveAcrossSizes) {
         parallel_scan(actual_inc.begin(), actual_inc.end(), std::plus<>{}, 0LL,
                       ScanType::Inclusive);
         EXPECT_EQ(actual_inc, expected_inc) << "Inclusive mismatch at n=" << n;
+
+        // Inclusive scan with non-zero initial prefix
+        auto actual_inc_init = input;
+        std::vector<std::int64_t> expected_inc_init(n);
+        std::inclusive_scan(input.begin(), input.end(), expected_inc_init.begin(), std::plus<>{},
+                            12345LL);
+        parallel_scan(actual_inc_init.begin(), actual_inc_init.end(), std::plus<>{}, 12345LL,
+                      ScanType::Inclusive);
+        EXPECT_EQ(actual_inc_init, expected_inc_init) << "Inclusive(init) mismatch at n=" << n;
 
         // Exclusive scan with non-zero identity
         auto actual_exc = input;
@@ -289,6 +310,28 @@ TEST(ParallelFilterTest, SupportsNonDefaultConstructibleTypes) {
     EXPECT_EQ(actual, expected);
 }
 
+TEST(ParallelFilterTest, SupportsDefaultConstructibleNonCopyAssignableTypes) {
+    static_assert(std::is_default_constructible_v<DefaultConstructibleNonCopyAssignable>);
+    static_assert(!std::is_copy_assignable_v<DefaultConstructibleNonCopyAssignable>);
+
+    const std::size_t n = 60000U;
+    std::vector<DefaultConstructibleNonCopyAssignable> items;
+    items.reserve(n);
+    for (std::size_t i = 0U; i < n; ++i) {
+        items.emplace_back(static_cast<int>(i), static_cast<int>(i * 2U));
+    }
+
+    auto pred = [](const DefaultConstructibleNonCopyAssignable& item) {
+        return (item.id % 7) == 0;
+    };
+    auto actual =
+        parallel_filter(std::span<const DefaultConstructibleNonCopyAssignable>{items}, pred);
+
+    std::vector<DefaultConstructibleNonCopyAssignable> expected;
+    std::copy_if(items.begin(), items.end(), std::back_inserter(expected), pred);
+    EXPECT_EQ(actual, expected);
+}
+
 TEST(ParallelScanTest, PropagatesWorkerExceptionsAndRemainsHealthy) {
     const std::size_t n = 80000U;
     std::vector<int> data(n, 1);
@@ -328,13 +371,56 @@ TEST(ParallelScanTest, NestedParallelCallDoesNotDeadlock) {
 
     auto filtered = parallel_filter(data, [](int x) {
         if (x == 100 || x == 20000) {
-            std::vector<int> inner(64, 1);
+            std::vector<int> inner(40000U, 1);
             parallel_scan(inner, std::plus<>{}, 0, ScanType::Inclusive);
-            return inner.back() == 64;
+            return inner.back() == 40000;
         }
         return (x % 1000) == 0;
     });
     EXPECT_FALSE(filtered.empty());
+}
+
+TEST(ParallelScanTest, ConcurrentExternalCallersAndAlternatingActiveCounts) {
+    auto& pool = algoat::parallel::detail::ParallelWorkerPool::instance();
+    const std::size_t full_tiles = std::max<std::size_t>(4U, pool.num_workers() * 4U);
+
+    // Rapidly alternate active worker counts (2 vs full) to stress wake_mtx_/generation_ snapshot.
+    for (int iter = 0; iter < 64; ++iter) {
+        const std::size_t tiles = (iter % 2 == 0) ? 2U : full_tiles;
+        std::vector<std::atomic<int>> visited(tiles);
+        for (auto& v : visited) {
+            v.store(0, std::memory_order_relaxed);
+        }
+        pool.parallel_for_tiles(
+            tiles, [&](std::size_t t) { visited[t].fetch_add(1, std::memory_order_relaxed); });
+        for (std::size_t t = 0U; t < tiles; ++t) {
+            EXPECT_EQ(visited[t].load(std::memory_order_relaxed), 1);
+        }
+    }
+
+    // Multiple external caller threads invoking parallel_scan and parallel_filter concurrently.
+    constexpr std::size_t kCallers = 4U;
+    constexpr std::size_t kN = 45000U;
+    std::vector<std::thread> callers;
+    callers.reserve(kCallers);
+    for (std::size_t c = 0U; c < kCallers; ++c) {
+        callers.emplace_back([c]() {
+            for (int r = 0; r < 6; ++r) {
+                std::vector<std::int64_t> buf(kN, 1LL);
+                parallel_scan(buf, std::plus<>{}, static_cast<std::int64_t>(c),
+                              ScanType::Inclusive);
+                EXPECT_EQ(buf.front(), static_cast<std::int64_t>(c) + 1LL);
+                EXPECT_EQ(buf.back(), static_cast<std::int64_t>(c) + static_cast<std::int64_t>(kN));
+
+                auto evens = parallel_filter(std::span<const std::int64_t>{buf},
+                                             [](std::int64_t v) { return (v % 2LL) == 0LL; });
+                EXPECT_EQ(evens.size(), kN / 2U);
+            }
+        });
+    }
+    for (auto& t : callers) {
+        t.join();
+    }
 }
 
 } // namespace

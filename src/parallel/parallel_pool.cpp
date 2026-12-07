@@ -140,24 +140,32 @@ void ParallelWorkerPool::dispatch_tiles(std::size_t num_tiles,
 
     // Seed each worker's persistent deque in reverse order before waking background threads.
     std::size_t cursor = 0U;
-    for (std::size_t w = 0U; w < active; ++w) {
-        const std::size_t count = base_per_worker + ((w < remainder) ? 1U : 0U);
-        const std::size_t end = cursor + count;
-        for (std::size_t t = end; t > cursor; --t) {
-            deques_[w]->push_bottom(t - 1U);
+    try {
+        for (std::size_t w = 0U; w < active; ++w) {
+            const std::size_t count = base_per_worker + ((w < remainder) ? 1U : 0U);
+            const std::size_t end = cursor + count;
+            for (std::size_t t = end; t > cursor; --t) {
+                deques_[w]->push_bottom(t - 1U);
+            }
+            cursor = end;
         }
-        cursor = end;
+    } catch (...) {
+        for (std::size_t w = 0U; w < active; ++w) {
+            while (deques_[w]->pop_bottom().has_value()) {
+            }
+        }
+        throw;
     }
 
     has_exception_.store(false, std::memory_order_relaxed);
     first_exception_ = nullptr;
-    trampoline_ = trampoline;
-    ctx_ = ctx;
-    active_workers_ = active;
-    remaining_bg_.store(active - 1U, std::memory_order_release);
 
     {
         std::lock_guard<std::mutex> lock(wake_mtx_);
+        trampoline_ = trampoline;
+        ctx_ = ctx;
+        active_workers_ = active;
+        remaining_bg_.store(active - 1U, std::memory_order_release);
         ++generation_;
     }
     wake_cv_.notify_all();

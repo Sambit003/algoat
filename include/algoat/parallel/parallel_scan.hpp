@@ -667,7 +667,7 @@ template <typename T, typename Predicate>
 
     const std::size_t num_tiles = detail::compute_tile_count<T>(n, pool.num_workers());
     const std::size_t tree_size = std::bit_ceil(num_tiles);
-    auto flags = std::make_unique<std::uint8_t[]>(n);
+    auto flags = std::make_unique_for_overwrite<std::uint8_t[]>(n);
     std::vector<std::size_t> tile_counts(num_tiles, 0U);
     std::vector<std::size_t> tree(tree_size, 0U);
 
@@ -694,7 +694,7 @@ template <typename T, typename Predicate>
     }
 
     // Stage 3: Parallel order-preserving scatter into compacted output vector.
-    if constexpr (std::is_default_constructible_v<T>) {
+    if constexpr (std::is_default_constructible_v<T> && std::is_copy_assignable_v<T>) {
         std::vector<T> output(total_matches);
         pool.parallel_for_tiles(num_tiles, [&](std::size_t b) {
             if (tile_counts[b] == 0U) {
