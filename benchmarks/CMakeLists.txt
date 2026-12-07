@@ -216,3 +216,6 @@ target_link_libraries(bench_work_stealing_deque PRIVATE algoat benchmark::benchm
 
 add_executable(bench_parallel_scan parallel/bench_parallel_scan.cpp)
 target_link_libraries(bench_parallel_scan PRIVATE algoat benchmark::benchmark benchmark::benchmark_main)
+
+add_executable(bench_product_quantizer ann/bench_product_quantizer.cpp)
+target_link_libraries(bench_product_quantizer PRIVATE algoat benchmark::benchmark benchmark::benchmark_main)
