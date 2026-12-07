@@ -158,6 +158,7 @@ algoat_add_test(test_aho_corasick dp/test_aho_corasick.cpp)
 
 # Parallel tests
 algoat_add_test(test_ring_buffer parallel/test_ring_buffer.cpp)
+algoat_add_test(test_work_stealing_deque parallel/test_work_stealing_deque.cpp)
 
 # C-ABI tests
 algoat_add_test(test_algoat_c c_api/test_algoat_c.cpp)
@@ -215,6 +216,7 @@ add_executable(test_veb_tree_invariants pbt/test_veb_tree_invariants.cpp)
 add_executable(test_hardware_topology_invariants pbt/test_hardware_topology_invariants.cpp)
 add_executable(test_scratch_buffer_invariants pbt/test_scratch_buffer_invariants.cpp)
 add_executable(test_ring_buffer_invariants pbt/test_ring_buffer_invariants.cpp)
+add_executable(test_work_stealing_deque_invariants pbt/test_work_stealing_deque_invariants.cpp)
 target_link_libraries(test_searching_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
 gtest_discover_tests(test_searching_invariants DISCOVERY_MODE PRE_TEST)
 target_link_libraries(test_sorting_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
@@ -320,6 +322,8 @@ target_link_libraries(test_scratch_buffer_invariants PRIVATE algoat GTest::gtest
 gtest_discover_tests(test_scratch_buffer_invariants DISCOVERY_MODE PRE_TEST)
 target_link_libraries(test_ring_buffer_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
 gtest_discover_tests(test_ring_buffer_invariants DISCOVERY_MODE PRE_TEST)
+target_link_libraries(test_work_stealing_deque_invariants PRIVATE algoat GTest::gtest_main rapidcheck rapidcheck_gtest)
+gtest_discover_tests(test_work_stealing_deque_invariants DISCOVERY_MODE PRE_TEST)
 
 # Fuzzing Tests
 if(ALGOAT_ENABLE_FUZZING)
@@ -535,6 +539,10 @@ if(ALGOAT_ENABLE_FUZZING)
     target_link_libraries(diff_ring_buffer_fuzzer PRIVATE algoat)
     target_compile_options(diff_ring_buffer_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
     target_link_options(diff_ring_buffer_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
+    add_executable(diff_work_stealing_deque_fuzzer fuzzing/diff_work_stealing_deque_fuzzer.cpp)
+    target_link_libraries(diff_work_stealing_deque_fuzzer PRIVATE algoat)
+    target_compile_options(diff_work_stealing_deque_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
+    target_link_options(diff_work_stealing_deque_fuzzer PRIVATE -fsanitize=address,undefined,fuzzer)
 endif()
 
 # Negative compilation tests (static_assert failure verification)

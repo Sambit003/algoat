@@ -47,6 +47,7 @@ module;
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -238,6 +239,8 @@ using BPTree = algoat::succinct::BPTree;
 template <typename T, std::size_t Capacity>
 using SPSCQueue = algoat::parallel::SPSCQueue<T, Capacity>;
 template <typename T> using MPMCQueue = algoat::parallel::MPMCQueue<T>;
+template <typename Task> using WorkStealingDeque = algoat::parallel::WorkStealingDeque<Task>;
+using StealBackoff = algoat::parallel::StealBackoff;
 
 namespace graph {
 using algoat::graph::betweenness_centrality;
@@ -630,7 +633,10 @@ using algoat::dp::smith_waterman_score;
 } // namespace dp
 
 namespace parallel {
+using algoat::parallel::cpu_relax;
 using algoat::parallel::MPMCQueue;
 using algoat::parallel::SPSCQueue;
+using algoat::parallel::StealBackoff;
+using algoat::parallel::WorkStealingDeque;
 } // namespace parallel
 } // namespace algoat

@@ -207,3 +207,6 @@ target_link_libraries(bench_aho_corasick PRIVATE algoat benchmark::benchmark ben
 
 add_executable(bench_ring_buffer parallel/bench_ring_buffer.cpp)
 target_link_libraries(bench_ring_buffer PRIVATE algoat benchmark::benchmark benchmark::benchmark_main)
+
+add_executable(bench_work_stealing_deque parallel/bench_work_stealing_deque.cpp)
+target_link_libraries(bench_work_stealing_deque PRIVATE algoat benchmark::benchmark benchmark::benchmark_main)
