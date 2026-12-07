@@ -740,3 +740,23 @@ TEST(ModuleImportTest, ParallelScanAndFilterExport) {
         algoat::parallel_filter(std::span<const int>{out}, [](int x) { return x % 2 == 0; });
     EXPECT_EQ(evens, (std::vector<int>{10, 14, 20, 30}));
 }
+
+TEST(ModuleImportTest, AnnProductQuantizerExport) {
+    algoat::PQConfig cfg{4U, 8U, 5U, 42ULL};
+    algoat::ProductQuantizer pq(16U, cfg);
+    std::vector<float> data(64U * 16U, 0.0f);
+    for (std::size_t i = 0U; i < data.size(); ++i) {
+        data[i] = static_cast<float>((i * 7U) % 23U) * 0.25f;
+    }
+    pq.train(data, 64U);
+    EXPECT_TRUE(pq.is_trained());
+    EXPECT_EQ(pq.code_size_bytes(), 4U);
+
+    std::vector<std::uint8_t> code(4U);
+    pq.encode(std::span<const float>{data.data(), 16U}, code);
+    const auto table = pq.precompute_adc_table(std::span<const float>{data.data(), 16U});
+    EXPECT_GE(table.distance_to_code(code), 0.0f);
+
+    algoat::ann::ProductQuantizer pq_sub(8U, algoat::ann::PQConfig{2U, 4U, 3U, 7ULL});
+    EXPECT_EQ(pq_sub.dimension(), 8U);
+}

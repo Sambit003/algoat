@@ -23,6 +23,7 @@ module;
 #define ALGOAT_HEAVY_KEEPER_SCALAR_ONLY 1
 #define ALGOAT_COUNT_SKETCH_SCALAR_ONLY 1
 #define ALGOAT_PARALLEL_SCAN_SCALAR_ONLY 1
+#define ALGOAT_PRODUCT_QUANTIZER_SCALAR_ONLY 1
 
 // Suppress non-exported GMF `using`-declarations for non-function entities so GCC 14 emits
 // top-level `export namespace` bindings into the C++20 module CMI (PR c++/114683).
@@ -56,6 +57,7 @@ module;
 
 // Include library internal implementations within the GMF to preserve global external linkage
 #include <algoat/algoat.hpp>
+#include <algoat/ann/ann.hpp>
 #include <algoat/core/config.hpp>
 #include <algoat/core/config_manager.hpp>
 #include <algoat/core/dispatcher.hpp>
@@ -247,6 +249,8 @@ using ScanType = algoat::parallel::ScanType;
 using algoat::parallel::parallel_filter;
 using algoat::parallel::parallel_scan;
 using algoat::parallel::parallel_scan_copy;
+using PQConfig = algoat::ann::PQConfig;
+using ProductQuantizer = algoat::ann::ProductQuantizer;
 
 namespace graph {
 using algoat::graph::betweenness_centrality;
@@ -650,4 +654,9 @@ using algoat::parallel::SPSCQueue;
 using algoat::parallel::StealBackoff;
 using algoat::parallel::WorkStealingDeque;
 } // namespace parallel
+
+namespace ann {
+using algoat::ann::PQConfig;
+using algoat::ann::ProductQuantizer;
+} // namespace ann
 } // namespace algoat

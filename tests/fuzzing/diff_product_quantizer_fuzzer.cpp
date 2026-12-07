@@ -1,0 +1,65 @@
+#include "algoat/ann/product_quantizer.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <span>
+#include <vector>
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
+    if (size < 6U) {
+        return 0;
+    }
+
+    const std::size_t m = static_cast<std::size_t>((data[0] % 4U) + 1U);
+    const std::size_t sub_dim = static_cast<std::size_t>((data[1] % 8U) + 1U);
+    const std::size_t dim = m * sub_dim;
+    const std::size_t k = static_cast<std::size_t>((data[2] % 16U) + 1U);
+    const std::size_t iters = static_cast<std::size_t>((data[3] % 4U) + 1U);
+    const std::uint64_t seed = static_cast<std::uint64_t>(data[4]);
+
+    const std::size_t payload = size - 5U;
+    const std::size_t n = std::min<std::size_t>(payload / dim, 64U);
+    if (n == 0U) {
+        return 0;
+    }
+
+    std::vector<float> vectors(n * dim);
+    for (std::size_t i = 0U; i < n * dim; ++i) {
+        vectors[i] = static_cast<float>(static_cast<std::int8_t>(data[5U + i])) * 0.1f;
+    }
+
+    algoat::ann::ProductQuantizer pq(dim, algoat::ann::PQConfig{m, k, iters, seed});
+    pq.train(vectors, n);
+
+    std::vector<std::uint8_t> codes(n * m);
+    pq.encode_batch(vectors, n, codes);
+
+    const std::span<const float> query{vectors.data(), dim};
+    const auto table = pq.precompute_adc_table(query);
+    std::vector<float> batch_dists(n);
+    table.distance_to_codes(codes, n, batch_dists);
+
+    std::vector<float> decoded(dim);
+    for (std::size_t i = 0U; i < n; ++i) {
+        const std::span<const std::uint8_t> code{codes.data() + i * m, m};
+        const float adc = table.distance_to_code(code);
+        if (!std::isfinite(adc) || adc < 0.0f ||
+            std::fabs(adc - batch_dists[i]) > std::max(1e-4f, adc * 1e-5f)) {
+            std::abort();
+        }
+        pq.decode(code, decoded);
+        float ref = 0.0f;
+        for (std::size_t j = 0U; j < dim; ++j) {
+            const float diff = query[j] - decoded[j];
+            ref += diff * diff;
+        }
+        if (std::fabs(adc - ref) > std::max(1e-2f, ref * 1e-3f)) {
+            std::abort();
+        }
+    }
+
+    return 0;
+}
