@@ -42,6 +42,7 @@
 #include "algoat/graph/scc.hpp"
 #include "algoat/graph/shortest_path.hpp"
 #include "algoat/hash/hash.hpp"
+#include "algoat/hash/mphf.hpp"
 #include "algoat/meta/policy.hpp"
 #include "algoat/meta/simd_sorting_network.hpp"
 #include "algoat/meta/static_search.hpp"
@@ -141,6 +142,9 @@ using graph::leiden_community;
 using graph::LinkCutTree;
 using graph::louvain_community;
 using graph::NetworkSimplex;
+using hash::MPHFConfig;
+using hash::PTHash;
+using hash::RecSplit;
 using parallel::MPMCQueue;
 using parallel::parallel_filter;
 using parallel::parallel_scan;

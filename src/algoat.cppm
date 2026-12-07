@@ -91,6 +91,7 @@ module;
 #include <algoat/graph/scc.hpp>
 #include <algoat/graph/shortest_path.hpp>
 #include <algoat/hash/hash.hpp>
+#include <algoat/hash/mphf.hpp>
 #include <algoat/meta/policy.hpp>
 #include <algoat/meta/simd_sorting_network.hpp>
 #include <algoat/meta/sorting_network.hpp>
@@ -238,6 +239,11 @@ using CountSketch = algoat::sketches::CountSketch<KeyType, Depth, Width>;
 using LOUDSTree = algoat::succinct::LOUDSTree;
 using BPTree = algoat::succinct::BPTree;
 using RIndex = algoat::succinct::RIndex;
+using MPHFConfig = algoat::hash::MPHFConfig;
+template <typename Key, typename Hash = std::hash<Key>>
+using PTHash = algoat::hash::PTHash<Key, Hash>;
+template <typename Key, typename Hash = std::hash<Key>>
+using RecSplit = algoat::hash::RecSplit<Key, Hash>;
 template <typename T, std::size_t Capacity>
 using SPSCQueue = algoat::parallel::SPSCQueue<T, Capacity>;
 template <typename T> using MPMCQueue = algoat::parallel::MPMCQueue<T>;
@@ -602,6 +608,9 @@ using algoat::hash::highway_hash_128;
 using algoat::hash::highway_hash_256;
 using algoat::hash::highway_hash_64;
 using algoat::hash::HighwayKey;
+using algoat::hash::MPHFConfig;
+using algoat::hash::PTHash;
+using algoat::hash::RecSplit;
 using algoat::hash::wyhash;
 using algoat::hash::WyHasher;
 using algoat::hash::xxhash3_128;
