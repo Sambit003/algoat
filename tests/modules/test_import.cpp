@@ -740,3 +740,37 @@ TEST(ModuleImportTest, ParallelScanAndFilterExport) {
         algoat::parallel_filter(std::span<const int>{out}, [](int x) { return x % 2 == 0; });
     EXPECT_EQ(evens, (std::vector<int>{10, 14, 20, 30}));
 }
+
+TEST(ModuleImportTest, HashMphfExport) {
+    std::vector<std::uint64_t> keys;
+    keys.reserve(1000U);
+    for (std::uint64_t i = 0U; i < 1000U; ++i) {
+        keys.push_back(i * 6364136223846793005ULL + 1442695040888963407ULL);
+    }
+
+    const algoat::MPHFConfig cfg{3.0, 13374242ULL};
+    const algoat::PTHash<std::uint64_t> pt(keys.begin(), keys.end(), cfg);
+    EXPECT_EQ(pt.size(), keys.size());
+    EXPECT_GT(pt.size_in_bytes(), 0U);
+    EXPECT_GT(pt.bits_per_key(), 0.0);
+
+    std::vector<std::uint8_t> seen_pt(keys.size(), 0U);
+    for (const auto k : keys) {
+        const std::size_t idx = pt(k);
+        ASSERT_LT(idx, keys.size());
+        ASSERT_EQ(seen_pt[idx], 0U);
+        seen_pt[idx] = 1U;
+    }
+
+    const algoat::hash::RecSplit<std::uint64_t> rs(keys.begin(), keys.end(), 8U);
+    EXPECT_EQ(rs.size(), keys.size());
+    EXPECT_GT(rs.size_in_bytes(), 0U);
+
+    std::vector<std::uint8_t> seen_rs(keys.size(), 0U);
+    for (const auto k : keys) {
+        const std::size_t idx = rs(k);
+        ASSERT_LT(idx, keys.size());
+        ASSERT_EQ(seen_rs[idx], 0U);
+        seen_rs[idx] = 1U;
+    }
+}

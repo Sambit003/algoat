@@ -10,7 +10,7 @@ jobs:
   build-linux:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -45,10 +45,10 @@ jobs:
             ${{ matrix.extra_cmake_flags }}
 
       - name: Build
-        run: cmake --build build --parallel 2
+        run: cmake --build build --parallel "$(nproc)"
 
       - name: Run Tests
-        run: ctest --test-dir build --output-on-failure --parallel 2
+        run: ctest --test-dir build --output-on-failure --parallel "$(nproc)"
 
       - name: Test Installation & Export Packaging
         run: cmake --install build --prefix /tmp/algoat_test_install
