@@ -3,18 +3,20 @@
  * @brief Product Quantization (PQ) and Asymmetric Distance Computation (ADC).
  *
  * Implements @c algoat::ann::ProductQuantizer (Jegou, Douze, & Schmid, IEEE TPAMI 2011;
- * Andre et al., ACM TOIS 2021) for 16x-32x float32 vector compression and L1-resident
- * approximate squared L2 distance evaluation.
+ * Andre et al., ACM TOIS 2021) for 16x-32x float32 vector compression (up to 64x with 4-bit
+ * packed Quick-ADC) and L1-resident approximate squared L2 distance evaluation.
  *
  * Key architectural properties:
  * - **Subspace-Parallel Training**: Reuses @c algoat::parallel::detail::ParallelWorkerPool
  *   to train all @c M orthogonal subspaces concurrently with Chase-Lev dynamic work-stealing,
- *   zero new OS thread spawning, and 0% idle CPU usage.
+ *   zero new OS thread spawning, and 0% idle CPU usage, with configurable FAISS-style
+ *   stratified subsampling (@c PQConfig::max_points_per_centroid).
  * - **Cache-Conscious Layout**: Packs each subspace contiguously into a reusable worker-local
  *   buffer during k-means to eliminate strided cache-line evictions, and stores @c PrecomputedTable
  *   with power-of-two stride 256 so the 16 KiB LUT stays pinned in L1 data cache.
- * - **SIMD Acceleration**: AVX2 FMA and ARM NEON 4-centroid-wide L2 kernels for fast training
- *   and encoding, plus an optional AVX2 @c vpshufb Quick-ADC kernel for 4-bit (@c K <= 16) codes.
+ * - **SIMD Acceleration**: Direct SoA squared-L2 AVX2 (8-wide) and AArch64 NEON (4-wide)
+ *   argmin kernels (immune to half-norm catastrophic cancellation), plus a 32-vector
+ *   nibble-packed AVX2 @c vpshufb Quick-ADC kernel for 4-bit (@c K <= 16) codes.
  */
 
 #pragma once
@@ -22,6 +24,7 @@
 #include "algoat/parallel/detail/parallel_pool.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -29,14 +32,13 @@
 #include <limits>
 #include <span>
 #include <stdexcept>
-#include <utility>
 #include <vector>
 
 #if !defined(ALGOAT_PRODUCT_QUANTIZER_SCALAR_ONLY)
 #if defined(__AVX2__)
 #include <immintrin.h>
 #define ALGOAT_PQ_HAS_AVX2 1
-#elif defined(__ARM_NEON) || defined(__aarch64__)
+#elif defined(__aarch64__) || defined(_M_ARM64)
 #include <arm_neon.h>
 #define ALGOAT_PQ_HAS_NEON 1
 #endif
@@ -53,11 +55,45 @@ struct PQConfig {
     std::size_t num_centroids{256U};    ///< K: centroids per subspace in [1, 256] (1 byte/code).
     std::size_t kmeans_iterations{25U}; ///< Maximum Lloyd's k-means iterations per subspace.
     std::uint64_t seed{42ULL};          ///< Deterministic PRNG seed for reproducible codebooks.
+    std::size_t max_points_per_centroid{
+        128U}; ///< FAISS-style stratified subsample cap per centroid (0 = use all vectors).
 };
 
 namespace detail {
 
 inline constexpr std::size_t kPQTableStride = 256U;
+inline constexpr std::size_t kQuickAdcBlockSize = 32U;
+inline constexpr std::size_t kQuickAdcMaxSubvectors = 257U; // 257 * 255 == 65535 <= UINT16_MAX
+
+#if defined(ALGOAT_PQ_HAS_AVX2)
+/// @brief Fused multiply-add helper that compiles cleanly under -mavx2 without -mfma.
+[[nodiscard]] inline __m256 fmadd_ps(__m256 a, __m256 b, __m256 c) noexcept {
+#if defined(__FMA__) || defined(_MSC_VER)
+    return _mm256_fmadd_ps(a, b, c);
+#else
+    return _mm256_add_ps(_mm256_mul_ps(a, b), c);
+#endif
+}
+
+/// @brief Converts 32 uint16_t accumulators (split across acc_lo/acc_hi) into 32 scaled floats.
+inline void store_quick_adc_block_32(__m256i acc_lo, __m256i acc_hi, __m256 v_scale,
+                                     __m256 v_offset, float* dst) noexcept {
+    // unpacklo/unpackhi operate in-lane:
+    //   acc_lo lane 0 -> [0..7],   acc_hi lane 0 -> [8..15]
+    //   acc_lo lane 1 -> [16..23], acc_hi lane 1 -> [24..31]
+    const __m256 f0 = _mm256_cvtepi32_ps(_mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc_lo)));
+    const __m256 f1 = _mm256_cvtepi32_ps(_mm256_cvtepu16_epi32(_mm256_castsi256_si128(acc_hi)));
+    const __m256 f2 =
+        _mm256_cvtepi32_ps(_mm256_cvtepu16_epi32(_mm256_extracti128_si256(acc_lo, 1)));
+    const __m256 f3 =
+        _mm256_cvtepi32_ps(_mm256_cvtepu16_epi32(_mm256_extracti128_si256(acc_hi, 1)));
+
+    _mm256_storeu_ps(dst + 0U, fmadd_ps(f0, v_scale, v_offset));
+    _mm256_storeu_ps(dst + 8U, fmadd_ps(f1, v_scale, v_offset));
+    _mm256_storeu_ps(dst + 16U, fmadd_ps(f2, v_scale, v_offset));
+    _mm256_storeu_ps(dst + 24U, fmadd_ps(f3, v_scale, v_offset));
+}
+#endif
 
 /// @brief Deterministic SplitMix64 PRNG for reproducible cross-platform k-means seeding.
 class SplitMix64 {
@@ -86,7 +122,7 @@ private:
     std::size_t i = 0U;
     for (; i + 8U <= d; i += 8U) {
         const __m256 diff = _mm256_sub_ps(_mm256_loadu_ps(a + i), _mm256_loadu_ps(b + i));
-        acc = _mm256_fmadd_ps(diff, diff, acc);
+        acc = fmadd_ps(diff, diff, acc);
     }
     const __m128 lo = _mm256_castps256_ps128(acc);
     const __m128 hi = _mm256_extractf128_ps(acc, 1);
@@ -122,43 +158,35 @@ private:
 #endif
 }
 
-/// @brief Computes 0.5 * ||v||^2 for a float subvector of length @p d.
-[[nodiscard]] inline float half_norm_sqr(const float* v, std::size_t d) noexcept {
-    float acc = 0.0f;
-    for (std::size_t i = 0U; i < d; ++i) {
-        acc += v[i] * v[i];
-    }
-    return 0.5f * acc;
-}
-
 /**
- * @brief Finds the nearest centroid index in [0, k) using a transposed SoA centroid layout.
+ * @brief Finds the nearest centroid index in [0, k) via direct SoA squared L2 distance.
  *
- * Evaluates 8 centroids concurrently in AVX2 registers via @c _mm256_fnmadd_ps and branchless
- * @c _mm256_blendv_ps / @c _mm256_blendv_epi8 argmin with zero horizontal reductions.
- * Layout: @p centroids_t has shape @c [d, k_pad] where @p k_pad is rounded up to a multiple of 8,
- * and @p half_norms_pad has length @p k_pad with padding lanes set to @c +infinity.
+ * Evaluates 8 centroids concurrently in AVX2 (or 4 in AArch64 NEON) registers using
+ * @c diff = vx - vc; scores = fmadd(diff, diff, scores) with branchless lane masking and zero
+ * horizontal reductions, avoiding catastrophic cancellation on uncentered/large-offset data.
+ * Layout: @p centroids_t has shape @c [d, k_pad] where @p k_pad is rounded up to a multiple of 8.
  */
 [[nodiscard]] inline std::uint8_t find_nearest_centroid_soa(const float* x,
-                                                            const float* centroids_t,
-                                                            const float* half_norms_pad,
-                                                            std::size_t k, std::size_t k_pad,
+                                                            const float* centroids_t, std::size_t k,
+                                                            std::size_t k_pad,
                                                             std::size_t d) noexcept {
 #if defined(ALGOAT_PQ_HAS_AVX2)
-    (void)k;
     __m256 best_scores = _mm256_set1_ps(std::numeric_limits<float>::infinity());
     __m256i best_ids = _mm256_setzero_si256();
     __m256i cur_ids = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
     const __m256i step8 = _mm256_set1_epi32(8);
+    const __m256i k_vec = _mm256_set1_epi32(static_cast<std::int32_t>(k));
 
     for (std::size_t c = 0U; c < k_pad; c += 8U) {
-        __m256 scores = _mm256_loadu_ps(half_norms_pad + c);
+        __m256 scores = _mm256_setzero_ps();
         for (std::size_t j = 0U; j < d; ++j) {
             const __m256 vx = _mm256_set1_ps(x[j]);
             const __m256 vc = _mm256_loadu_ps(centroids_t + j * k_pad + c);
-            scores = _mm256_fnmadd_ps(vx, vc, scores);
+            const __m256 diff = _mm256_sub_ps(vx, vc);
+            scores = fmadd_ps(diff, diff, scores);
         }
-        const __m256 mask = _mm256_cmp_ps(scores, best_scores, _CMP_LT_OQ);
+        const __m256 valid = _mm256_castsi256_ps(_mm256_cmpgt_epi32(k_vec, cur_ids));
+        const __m256 mask = _mm256_and_ps(_mm256_cmp_ps(scores, best_scores, _CMP_LT_OQ), valid);
         best_scores = _mm256_blendv_ps(best_scores, scores, mask);
         best_ids = _mm256_blendv_epi8(best_ids, cur_ids, _mm256_castps_si256(mask));
         cur_ids = _mm256_add_epi32(cur_ids, step8);
@@ -180,21 +208,23 @@ private:
     }
     return static_cast<std::uint8_t>(best_id);
 #elif defined(ALGOAT_PQ_HAS_NEON)
-    (void)k;
     float32x4_t best_scores = vdupq_n_f32(std::numeric_limits<float>::infinity());
     uint32x4_t best_ids = vdupq_n_u32(0U);
     const std::uint32_t init_ids[4] = {0U, 1U, 2U, 3U};
     uint32x4_t cur_ids = vld1q_u32(init_ids);
     const uint32x4_t step4 = vdupq_n_u32(4U);
+    const uint32x4_t k_vec = vdupq_n_u32(static_cast<std::uint32_t>(k));
 
     for (std::size_t c = 0U; c < k_pad; c += 4U) {
-        float32x4_t scores = vld1q_f32(half_norms_pad + c);
+        float32x4_t scores = vdupq_n_f32(0.0f);
         for (std::size_t j = 0U; j < d; ++j) {
             const float32x4_t vx = vdupq_n_f32(x[j]);
             const float32x4_t vc = vld1q_f32(centroids_t + j * k_pad + c);
-            scores = vfmsq_f32(scores, vx, vc);
+            const float32x4_t diff = vsubq_f32(vx, vc);
+            scores = vfmaq_f32(scores, diff, diff);
         }
-        const uint32x4_t mask = vcltq_f32(scores, best_scores);
+        const uint32x4_t valid = vcltq_u32(cur_ids, k_vec);
+        const uint32x4_t mask = vandq_u32(vcltq_f32(scores, best_scores), valid);
         best_scores = vbslq_f32(mask, scores, best_scores);
         best_ids = vbslq_u32(mask, cur_ids, best_ids);
         cur_ids = vaddq_u32(cur_ids, step4);
@@ -219,9 +249,10 @@ private:
     std::size_t best_idx = 0U;
     float best_score = std::numeric_limits<float>::infinity();
     for (std::size_t c = 0U; c < k; ++c) {
-        float score = half_norms_pad[c];
+        float score = 0.0f;
         for (std::size_t j = 0U; j < d; ++j) {
-            score -= x[j] * centroids_t[j * k_pad + c];
+            const float diff = x[j] - centroids_t[j * k_pad + c];
+            score += diff * diff;
         }
         if (score < best_score) {
             best_score = score;
@@ -232,34 +263,16 @@ private:
 #endif
 }
 
-/// @brief Transposes [k, d] centroids into SoA [d, k_pad] and fills half-norms with +inf padding.
+/// @brief Transposes [k, d] centroids into SoA [d, k_pad] layout.
 inline void build_transposed_centroids(const float* centroids, std::size_t k, std::size_t k_pad,
-                                       std::size_t d, float* centroids_t,
-                                       float* half_norms_pad) noexcept {
+                                       std::size_t d, float* centroids_t) noexcept {
     std::fill(centroids_t, centroids_t + d * k_pad, 0.0f);
-    std::fill(half_norms_pad, half_norms_pad + k_pad, std::numeric_limits<float>::infinity());
     for (std::size_t c = 0U; c < k; ++c) {
         const float* src = centroids + c * d;
-        half_norms_pad[c] = half_norm_sqr(src, d);
         for (std::size_t j = 0U; j < d; ++j) {
             centroids_t[j * k_pad + c] = src[j];
         }
     }
-}
-
-/// @brief Finds nearest centroid by exact L2 distance (used when half_norms are not precomputed).
-[[nodiscard]] inline std::uint8_t find_nearest_centroid_l2(const float* x, const float* centroids,
-                                                           std::size_t k, std::size_t d) noexcept {
-    std::size_t best_idx = 0U;
-    float best_dist = std::numeric_limits<float>::infinity();
-    for (std::size_t c = 0U; c < k; ++c) {
-        const float dist = l2_sqr(x, centroids + c * d, d);
-        if (dist < best_dist) {
-            best_dist = dist;
-            best_idx = c;
-        }
-    }
-    return static_cast<std::uint8_t>(best_idx);
 }
 
 } // namespace detail
@@ -292,10 +305,11 @@ public:
         }
         sub_dim_ = dim_ / config_.num_subvectors;
         k_pad_ = (config_.num_centroids + 7U) & ~std::size_t{7U};
-        codebooks_.assign(config_.num_subvectors * config_.num_centroids * sub_dim_, 0.0f);
-        codebooks_t_.assign(config_.num_subvectors * sub_dim_ * k_pad_, 0.0f);
-        centroid_half_norms_.assign(config_.num_subvectors * k_pad_,
-                                    std::numeric_limits<float>::infinity());
+        if (dim_ > (std::numeric_limits<std::size_t>::max() / k_pad_)) {
+            throw std::invalid_argument("ProductQuantizer codebook size overflows size_t");
+        }
+        codebooks_.assign(dim_ * config_.num_centroids, 0.0f);
+        codebooks_t_.assign(dim_ * k_pad_, 0.0f);
     }
 
     /**
@@ -303,7 +317,10 @@ public:
      *
      * Dispatches subspaces onto @c algoat::parallel::detail::ParallelWorkerPool, packs each
      * subspace contiguously to avoid strided cache-line evictions, splits empty clusters
-     * deterministically, and stops early when centroids stabilize.
+     * deterministically with scale-aware perturbations, and stops early when centroids stabilize.
+     * When @c PQConfig::max_points_per_centroid is non-zero, each subspace draws a deterministic
+     * stratified subsample of up to @c num_centroids * max_points_per_centroid vectors; set
+     * @c max_points_per_centroid to @c 0 to train on all @p num_vectors vectors.
      *
      * @param training_vectors Flattened row-major array of @p num_vectors * @c dimension() floats.
      * @param num_vectors Number of training vectors (> 0).
@@ -339,6 +356,7 @@ public:
             }
         };
 
+        trained_ = false;
         auto& pool = parallel::detail::ParallelWorkerPool::instance();
         TrainSubspaceTask task{this, training_vectors.data(), num_vectors, k_count, d, max_iters};
         pool.parallel_for_tiles(m_count, task);
@@ -413,8 +431,8 @@ public:
         };
 
         const std::size_t num_tiles = (num_vectors + kTileVecs - 1U) / kTileVecs;
-        EncodeTileTask task{this, vectors.data(), out_codes.data(), num_vectors, dim_, m_count,
-                            kTileVecs};
+        EncodeTileTask task{this, vectors.data(), out_codes.data(), num_vectors,
+                            dim_, m_count,        kTileVecs};
         pool.parallel_for_tiles(num_tiles, task);
     }
 
@@ -446,6 +464,102 @@ public:
     }
 
     /**
+     * @brief Returns the byte size required to store @p num_codes in 4-bit Quick-ADC block layout.
+     *
+     * Layout groups codes into blocks of 32 vectors and packs pairs of 4-bit subspaces
+     * @c (2p, 2p+1) into 32 contiguous bytes so each AVX2 @c vpshufb evaluates 32 vectors in
+     * a single vector load without scalar gathers.
+     */
+    [[nodiscard]] std::size_t packed_quick_adc_size_bytes(std::size_t num_codes) const noexcept {
+        if (dim_ == 0U || num_codes == 0U) {
+            return 0U;
+        }
+        const std::size_t num_blocks = ((num_codes - 1U) / detail::kQuickAdcBlockSize) + 1U;
+        const std::size_t num_pairs = (config_.num_subvectors + 1U) / 2U;
+        return num_blocks * num_pairs * detail::kQuickAdcBlockSize;
+    }
+
+    /**
+     * @brief Packs row-major 4-bit (@c K <= 16) codes into 32-vector transposed Quick-ADC blocks.
+     *
+     * Each 32-vector block stores @c ceil(M / 2) slices of 32 bytes: byte @c u holds
+     * @c code[u][2p] in bits [0..3] and @c code[u][2p + 1] in bits [4..7] (0 if @c 2p + 1 >= M).
+     * Trailing padding lanes in the final partial block are zero-filled.
+     */
+    void pack_codes_quick_adc(std::span<const std::uint8_t> codes, std::size_t num_codes,
+                              std::span<std::uint8_t> out_packed) const {
+        if (dim_ == 0U) {
+            throw std::logic_error(
+                "ProductQuantizer is default-constructed; cannot call pack_codes_quick_adc()");
+        }
+        if (config_.num_centroids > 16U) {
+            throw std::logic_error(
+                "ProductQuantizer::pack_codes_quick_adc requires num_centroids <= 16 (4-bit PQ)");
+        }
+        if (num_codes == 0U) {
+            return;
+        }
+        const std::size_t m_count = config_.num_subvectors;
+        const std::size_t k_count = config_.num_centroids;
+        if (num_codes > (std::numeric_limits<std::size_t>::max() / m_count) ||
+            codes.size() != num_codes * m_count) {
+            throw std::invalid_argument(
+                "ProductQuantizer::pack_codes_quick_adc codes size != num_codes * M");
+        }
+        const std::size_t num_blocks = ((num_codes - 1U) / detail::kQuickAdcBlockSize) + 1U;
+        const std::size_t num_pairs = (m_count + 1U) / 2U;
+        if (num_blocks > (std::numeric_limits<std::size_t>::max() / detail::kQuickAdcBlockSize) ||
+            (num_blocks * detail::kQuickAdcBlockSize) >
+                (std::numeric_limits<std::size_t>::max() / num_pairs)) {
+            throw std::invalid_argument(
+                "ProductQuantizer::pack_codes_quick_adc packed buffer size overflows size_t");
+        }
+        const std::size_t expected_packed = num_blocks * num_pairs * detail::kQuickAdcBlockSize;
+        if (out_packed.size() != expected_packed) {
+            throw std::invalid_argument("ProductQuantizer::pack_codes_quick_adc out_packed size != "
+                                        "packed_quick_adc_size_bytes(num_codes)");
+        }
+
+        std::fill(out_packed.begin(), out_packed.end(), std::uint8_t{0U});
+        const std::uint8_t* src = codes.data();
+        std::uint8_t* dst = out_packed.data();
+
+        for (std::size_t b = 0U; b < num_blocks; ++b) {
+            const std::size_t vec_base = b * detail::kQuickAdcBlockSize;
+            const std::size_t count =
+                std::min<std::size_t>(detail::kQuickAdcBlockSize, num_codes - vec_base);
+            std::uint8_t* blk_dst = dst + b * num_pairs * detail::kQuickAdcBlockSize;
+
+            for (std::size_t p = 0U; p < num_pairs; ++p) {
+                const std::size_t m_even = p * 2U;
+                const std::size_t m_odd = m_even + 1U;
+                const bool has_odd = (m_odd < m_count);
+                std::uint8_t* slice = blk_dst + p * detail::kQuickAdcBlockSize;
+
+                for (std::size_t u = 0U; u < count; ++u) {
+                    const std::uint8_t* row = src + (vec_base + u) * m_count;
+                    const std::uint8_t c_even = row[m_even];
+                    if (c_even >= k_count) {
+                        throw std::out_of_range(
+                            "ProductQuantizer::pack_codes_quick_adc code index >= num_centroids()");
+                    }
+                    std::uint8_t c_odd = 0U;
+                    if (has_odd) {
+                        c_odd = row[m_odd];
+                        if (c_odd >= k_count) {
+                            throw std::out_of_range(
+                                "ProductQuantizer::pack_codes_quick_adc code index >= "
+                                "num_centroids()");
+                        }
+                    }
+                    slice[u] = static_cast<std::uint8_t>((c_even & 0x0FU) |
+                                                         static_cast<std::uint8_t>(c_odd << 4U));
+                }
+            }
+        }
+    }
+
+    /**
      * @class PrecomputedTable
      * @brief L1-cache-resident M x 256 Asymmetric Distance Computation (ADC) lookup table.
      */
@@ -458,8 +572,11 @@ public:
          *
          * Unrolls 4 subvectors per iteration with independent accumulators to hide FP add
          * latency while streaming out of L1 data cache.
+         *
+         * @pre @c code.size() >= num_subvectors()
          */
         [[nodiscard]] float distance_to_code(std::span<const std::uint8_t> code) const noexcept {
+            assert(code.size() >= m_);
             const float* tbl = table_.data();
             const std::uint8_t* c = code.data();
             const std::size_t m_count = m_;
@@ -529,17 +646,161 @@ public:
                 out[i + 3U] = s3;
             }
             for (; i < num_codes; ++i) {
-                out[i] = distance_to_code(std::span<const std::uint8_t>{base + i * m_count,
-                                                                        m_count});
+                out[i] =
+                    distance_to_code(std::span<const std::uint8_t>{base + i * m_count, m_count});
             }
         }
 
         /**
-         * @brief Quick-ADC SIMD in-register @c vpshufb batch evaluator for 4-bit (@c K <= 16) PQ.
+         * @brief High-throughput Quick-ADC AVX2 @c vpshufb evaluator for 32-vector packed 4-bit
+         * codes.
          *
-         * Quantizes each subspace's 16-entry LUT into 8-bit integers so all 16 entries reside in
-         * a single XMM/YMM register and evaluates 32 subvector lookups per AVX2 @c vpshufb.
-         * Falls back seamlessly to exact @c distance_to_codes when @c K > 16 or AVX2 is absent.
+         * Evaluates 32 vectors across pairs of subspaces per vector load using the pre-quantized
+         * 8-bit LUT cached in @c PrecomputedTable (zero heap allocations per call). Falls back
+         * cleanly to exact nibble-unpacked ADC when AVX2 is absent, @c M > 257, or table entries
+         * are non-finite.
+         */
+        void distance_to_packed_codes_quick_adc(std::span<const std::uint8_t> packed_codes,
+                                                std::size_t num_codes,
+                                                std::span<float> out_distances) const {
+            if (m_ == 0U) {
+                throw std::logic_error("PrecomputedTable is default-constructed");
+            }
+            if (k_ > 16U) {
+                throw std::logic_error(
+                    "PrecomputedTable::distance_to_packed_codes_quick_adc requires K <= 16");
+            }
+            if (num_codes == 0U) {
+                return;
+            }
+            const std::size_t num_blocks = ((num_codes - 1U) / detail::kQuickAdcBlockSize) + 1U;
+            const std::size_t num_pairs = (m_ + 1U) / 2U;
+            if (num_blocks >
+                    (std::numeric_limits<std::size_t>::max() / detail::kQuickAdcBlockSize) ||
+                (num_blocks * detail::kQuickAdcBlockSize) >
+                    (std::numeric_limits<std::size_t>::max() / num_pairs)) {
+                throw std::invalid_argument(
+                    "PrecomputedTable::distance_to_packed_codes_quick_adc packed size overflows");
+            }
+            const std::size_t expected_packed = num_blocks * num_pairs * detail::kQuickAdcBlockSize;
+            if (packed_codes.size() != expected_packed) {
+                throw std::invalid_argument(
+                    "PrecomputedTable::distance_to_packed_codes_quick_adc packed_codes size "
+                    "mismatch");
+            }
+            if (out_distances.size() != num_codes) {
+                throw std::invalid_argument(
+                    "PrecomputedTable::distance_to_packed_codes_quick_adc out_distances size != "
+                    "num_codes");
+            }
+
+            if (qlut_valid_ && qlut_constant_) {
+                std::fill(out_distances.begin(), out_distances.end(), qlut_offset_);
+                return;
+            }
+
+#if defined(ALGOAT_PQ_HAS_AVX2)
+            if (qlut_valid_ && m_ <= detail::kQuickAdcMaxSubvectors) {
+                const std::uint8_t* blk_ptr = packed_codes.data();
+                const std::uint8_t* qlut_ptr = qlut_.data();
+                float* out = out_distances.data();
+
+                const __m256i mask_0f = _mm256_set1_epi8(0x0F);
+                const __m256i zero = _mm256_setzero_si256();
+                const __m256 v_scale = _mm256_set1_ps(qlut_scale_);
+                const __m256 v_offset = _mm256_set1_ps(qlut_offset_);
+                const std::size_t even_pairs = m_ / 2U;
+                const bool has_odd = (m_ & 1U) != 0U;
+
+                alignas(32) float tail_buf[detail::kQuickAdcBlockSize];
+                for (std::size_t b = 0U; b < num_blocks; ++b) {
+                    __m256i acc_lo = _mm256_setzero_si256();
+                    __m256i acc_hi = _mm256_setzero_si256();
+
+                    for (std::size_t p = 0U; p < even_pairs; ++p) {
+                        const __m256i packed =
+                            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(blk_ptr));
+                        blk_ptr += detail::kQuickAdcBlockSize;
+
+                        const __m256i lo_idx = _mm256_and_si256(packed, mask_0f);
+                        const __m256i hi_idx =
+                            _mm256_and_si256(_mm256_srli_epi16(packed, 4), mask_0f);
+
+                        const __m256i lut_even = _mm256_broadcastsi128_si256(_mm_loadu_si128(
+                            reinterpret_cast<const __m128i*>(qlut_ptr + (p * 2U) * 16U)));
+                        const __m256i lut_odd = _mm256_broadcastsi128_si256(_mm_loadu_si128(
+                            reinterpret_cast<const __m128i*>(qlut_ptr + (p * 2U + 1U) * 16U)));
+
+                        const __m256i r0 = _mm256_shuffle_epi8(lut_even, lo_idx);
+                        const __m256i r1 = _mm256_shuffle_epi8(lut_odd, hi_idx);
+
+                        acc_lo = _mm256_add_epi16(acc_lo, _mm256_unpacklo_epi8(r0, zero));
+                        acc_hi = _mm256_add_epi16(acc_hi, _mm256_unpackhi_epi8(r0, zero));
+                        acc_lo = _mm256_add_epi16(acc_lo, _mm256_unpacklo_epi8(r1, zero));
+                        acc_hi = _mm256_add_epi16(acc_hi, _mm256_unpackhi_epi8(r1, zero));
+                    }
+                    if (has_odd) {
+                        const __m256i packed =
+                            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(blk_ptr));
+                        blk_ptr += detail::kQuickAdcBlockSize;
+                        const __m256i lo_idx = _mm256_and_si256(packed, mask_0f);
+                        const __m256i lut_last = _mm256_broadcastsi128_si256(_mm_loadu_si128(
+                            reinterpret_cast<const __m128i*>(qlut_ptr + (m_ - 1U) * 16U)));
+                        const __m256i r0 = _mm256_shuffle_epi8(lut_last, lo_idx);
+                        acc_lo = _mm256_add_epi16(acc_lo, _mm256_unpacklo_epi8(r0, zero));
+                        acc_hi = _mm256_add_epi16(acc_hi, _mm256_unpackhi_epi8(r0, zero));
+                    }
+
+                    const std::size_t vec_base = b * detail::kQuickAdcBlockSize;
+                    const std::size_t count =
+                        std::min<std::size_t>(detail::kQuickAdcBlockSize, num_codes - vec_base);
+                    if (count == detail::kQuickAdcBlockSize) {
+                        detail::store_quick_adc_block_32(acc_lo, acc_hi, v_scale, v_offset,
+                                                         out + vec_base);
+                    } else {
+                        detail::store_quick_adc_block_32(acc_lo, acc_hi, v_scale, v_offset,
+                                                         tail_buf);
+                        std::memcpy(out + vec_base, tail_buf, count * sizeof(float));
+                    }
+                }
+                return;
+            }
+#endif
+            // Portable exact nibble-unpacked fallback (non-AVX2, M > 257, or non-finite LUT).
+            const float* tbl = table_.data();
+            const std::uint8_t* src = packed_codes.data();
+            float* out = out_distances.data();
+            for (std::size_t b = 0U; b < num_blocks; ++b) {
+                const std::size_t vec_base = b * detail::kQuickAdcBlockSize;
+                const std::size_t count =
+                    std::min<std::size_t>(detail::kQuickAdcBlockSize, num_codes - vec_base);
+                const std::uint8_t* blk_src = src + b * num_pairs * detail::kQuickAdcBlockSize;
+
+                for (std::size_t u = 0U; u < count; ++u) {
+                    float sum = 0.0f;
+                    for (std::size_t p = 0U; p < num_pairs; ++p) {
+                        const std::uint8_t packed_byte =
+                            blk_src[p * detail::kQuickAdcBlockSize + u];
+                        const std::size_t m_even = p * 2U;
+                        const std::size_t m_odd = m_even + 1U;
+                        sum += tbl[m_even * detail::kPQTableStride + (packed_byte & 0x0FU)];
+                        if (m_odd < m_) {
+                            sum += tbl[m_odd * detail::kPQTableStride + (packed_byte >> 4U)];
+                        }
+                    }
+                    out[vec_base + u] = sum;
+                }
+            }
+        }
+
+        /**
+         * @brief Quick-ADC SIMD in-register @c vpshufb batch evaluator for unpacked 4-bit codes.
+         *
+         * Uses the cached 8-bit quantized LUT from @c precompute_adc_table (zero per-call heap
+         * allocations) and falls back cleanly to exact @c distance_to_codes when @c K > 16,
+         * @c M > 257, LUT values are non-finite, or AVX2 is absent. For maximum SIMD throughput
+         * without gather overhead, prefer @c ProductQuantizer::pack_codes_quick_adc with
+         * @c distance_to_packed_codes_quick_adc.
          */
         void distance_to_codes_quick_adc(std::span<const std::uint8_t> codes, std::size_t num_codes,
                                          std::span<float> out_distances) const {
@@ -557,55 +818,34 @@ public:
                     "num_codes");
             }
 
+            if (k_ <= 16U && qlut_valid_ && qlut_constant_) {
+                std::fill(out_distances.begin(), out_distances.end(), qlut_offset_);
+                return;
+            }
+
 #if defined(ALGOAT_PQ_HAS_AVX2)
-            if (k_ <= 16U && num_codes >= 32U) {
-                // Quantize each M x 16 float table into 16 uint8_t entries with global scale.
-                float global_min = std::numeric_limits<float>::infinity();
-                float global_max = 0.0f;
-                for (std::size_t m = 0U; m < m_; ++m) {
-                    const float* row = table_.data() + m * detail::kPQTableStride;
-                    for (std::size_t c = 0U; c < k_; ++c) {
-                        global_min = std::min(global_min, row[c]);
-                        global_max = std::max(global_max, row[c]);
-                    }
-                }
-                const float range = global_max - global_min;
-                if (range <= 1e-12f) {
-                    const float constant_dist = global_min * static_cast<float>(m_);
-                    std::fill(out_distances.begin(), out_distances.end(), constant_dist);
-                    return;
-                }
-                const float inv_scale = 255.0f / range;
-                const float scale = range / 255.0f;
-                const float base_offset = global_min * static_cast<float>(m_);
-
-                std::vector<std::uint8_t> qlut(m_ * 16U, 0U);
-                for (std::size_t m = 0U; m < m_; ++m) {
-                    const float* row = table_.data() + m * detail::kPQTableStride;
-                    for (std::size_t c = 0U; c < k_; ++c) {
-                        const float q = std::clamp((row[c] - global_min) * inv_scale, 0.0f, 255.0f);
-                        qlut[m * 16U + c] = static_cast<std::uint8_t>(std::lround(q));
-                    }
-                }
-
+            if (k_ <= 16U && qlut_valid_ && m_ <= detail::kQuickAdcMaxSubvectors &&
+                num_codes >= detail::kQuickAdcBlockSize) {
                 const std::uint8_t* base = codes.data();
+                const std::uint8_t* qlut_ptr = qlut_.data();
                 float* out = out_distances.data();
-                std::size_t i = 0U;
-                alignas(32) std::uint8_t lane_codes[32];
-                alignas(32) std::uint16_t acc_lo_buf[16];
-                alignas(32) std::uint16_t acc_hi_buf[16];
+                const __m256i zero = _mm256_setzero_si256();
+                const __m256 v_scale = _mm256_set1_ps(qlut_scale_);
+                const __m256 v_offset = _mm256_set1_ps(qlut_offset_);
 
-                for (; i + 32U <= num_codes; i += 32U) {
+                std::size_t i = 0U;
+                alignas(32) std::uint8_t lane_codes[detail::kQuickAdcBlockSize];
+
+                for (; i + detail::kQuickAdcBlockSize <= num_codes;
+                     i += detail::kQuickAdcBlockSize) {
                     __m256i acc_lo = _mm256_setzero_si256();
                     __m256i acc_hi = _mm256_setzero_si256();
-                    const __m256i zero = _mm256_setzero_si256();
 
                     for (std::size_t m = 0U; m < m_; ++m) {
-                        for (std::size_t u = 0U; u < 32U; ++u) {
+                        for (std::size_t u = 0U; u < detail::kQuickAdcBlockSize; ++u) {
                             lane_codes[u] = base[(i + u) * m_ + m] & 0x0FU;
                         }
-                        const auto* lut_ptr =
-                            reinterpret_cast<const __m128i*>(qlut.data() + m * 16U);
+                        const auto* lut_ptr = reinterpret_cast<const __m128i*>(qlut_ptr + m * 16U);
                         const __m128i lut128 = _mm_loadu_si128(lut_ptr);
                         const __m256i lut256 = _mm256_broadcastsi128_si256(lut128);
                         const __m256i idx =
@@ -616,19 +856,7 @@ public:
                         acc_hi = _mm256_add_epi16(acc_hi, _mm256_unpackhi_epi8(res, zero));
                     }
 
-                    _mm256_store_si256(reinterpret_cast<__m256i*>(acc_lo_buf), acc_lo);
-                    _mm256_store_si256(reinterpret_cast<__m256i*>(acc_hi_buf), acc_hi);
-                    // Unpacklo/hi operates within each 128-bit lane:
-                    // lane 0: bytes 0..7 in acc_lo[0..7], bytes 8..15 in acc_hi[0..7]
-                    // lane 1: bytes 16..23 in acc_lo[8..15], bytes 24..31 in acc_hi[8..15]
-                    for (std::size_t u = 0U; u < 8U; ++u) {
-                        out[i + u] = base_offset + static_cast<float>(acc_lo_buf[u]) * scale;
-                        out[i + 8U + u] = base_offset + static_cast<float>(acc_hi_buf[u]) * scale;
-                        out[i + 16U + u] =
-                            base_offset + static_cast<float>(acc_lo_buf[8U + u]) * scale;
-                        out[i + 24U + u] =
-                            base_offset + static_cast<float>(acc_hi_buf[8U + u]) * scale;
-                    }
+                    detail::store_quick_adc_block_32(acc_lo, acc_hi, v_scale, v_offset, out + i);
                 }
                 for (; i < num_codes; ++i) {
                     out[i] = distance_to_code(std::span<const std::uint8_t>{base + i * m_, m_});
@@ -645,13 +873,22 @@ public:
 
     private:
         friend class ProductQuantizer;
-        std::vector<float> table_; // M * 256 floats (L1-cache resident)
+        std::vector<float> table_;       // M * 256 floats (L1-cache resident)
+        std::vector<std::uint8_t> qlut_; // M * 16 quantized uint8_t entries for K <= 16 Quick-ADC
+        float qlut_scale_{0.0f};
+        float qlut_offset_{0.0f};
+        bool qlut_valid_{false};
+        bool qlut_constant_{false};
         std::size_t m_{0U};
         std::size_t k_{0U};
     };
 
     /**
      * @brief Precomputes the M x 256 Asymmetric Distance Computation table for @p query.
+     *
+     * When @c num_centroids() <= 16, also precomputes and caches the per-subspace shifted 8-bit
+     * quantized LUT used by @c PrecomputedTable::distance_to_packed_codes_quick_adc and
+     * @c PrecomputedTable::distance_to_codes_quick_adc.
      */
     [[nodiscard]] PrecomputedTable precompute_adc_table(std::span<const float> query) const {
         if (!trained_) {
@@ -680,6 +917,60 @@ public:
                 dst_row[k] = detail::l2_sqr(q_sub, cb_sub + k * d, d);
             }
         }
+
+        if (k_count <= 16U) {
+            float max_span = 0.0f;
+            float base_offset = 0.0f;
+            bool all_finite = true;
+            std::vector<float> row_mins(m_count, 0.0f);
+
+            for (std::size_t m = 0U; m < m_count; ++m) {
+                const float* row = result.table_.data() + m * detail::kPQTableStride;
+                if (!std::isfinite(row[0])) {
+                    all_finite = false;
+                    break;
+                }
+                float row_min = row[0];
+                float row_max = row[0];
+                for (std::size_t c = 1U; c < k_count; ++c) {
+                    if (!std::isfinite(row[c])) {
+                        all_finite = false;
+                        break;
+                    }
+                    row_min = std::min(row_min, row[c]);
+                    row_max = std::max(row_max, row[c]);
+                }
+                if (!all_finite) {
+                    break;
+                }
+                row_mins[m] = row_min;
+                max_span = std::max(max_span, row_max - row_min);
+                base_offset += row_min;
+            }
+
+            if (all_finite && std::isfinite(max_span) && std::isfinite(base_offset)) {
+                result.qlut_offset_ = base_offset;
+                result.qlut_valid_ = true;
+                if (max_span <= 1e-12f) {
+                    result.qlut_constant_ = true;
+                    result.qlut_scale_ = 0.0f;
+                } else {
+                    const float inv_scale = 255.0f / max_span;
+                    result.qlut_scale_ = max_span / 255.0f;
+                    result.qlut_.assign(m_count * 16U, std::uint8_t{0U});
+                    for (std::size_t m = 0U; m < m_count; ++m) {
+                        const float* row = result.table_.data() + m * detail::kPQTableStride;
+                        const float row_min = row_mins[m];
+                        for (std::size_t c = 0U; c < k_count; ++c) {
+                            const float q =
+                                std::clamp((row[c] - row_min) * inv_scale, 0.0f, 255.0f);
+                            result.qlut_[m * 16U + c] = static_cast<std::uint8_t>(std::lround(q));
+                        }
+                    }
+                }
+            }
+        }
+
         return result;
     }
 
@@ -688,11 +979,11 @@ public:
     }
 
     [[nodiscard]] std::size_t num_subvectors() const noexcept {
-        return config_.num_subvectors;
+        return (dim_ == 0U) ? 0U : config_.num_subvectors;
     }
 
     [[nodiscard]] std::size_t num_centroids() const noexcept {
-        return config_.num_centroids;
+        return (dim_ == 0U) ? 0U : config_.num_centroids;
     }
 
     [[nodiscard]] std::size_t code_size_bytes() const noexcept {
@@ -711,23 +1002,26 @@ private:
         for (std::size_t m = 0U; m < m_count; ++m) {
             const float* x_sub = vec + m * d;
             const float* cb_t = codebooks_t_.data() + m * d * k_pad_;
-            const float* hn_sub = centroid_half_norms_.data() + m * k_pad_;
-            out_code[m] =
-                detail::find_nearest_centroid_soa(x_sub, cb_t, hn_sub, k_count, k_pad_, d);
+            out_code[m] = detail::find_nearest_centroid_soa(x_sub, cb_t, k_count, k_pad_, d);
         }
     }
 
     void train_subspace(std::size_t m, const float* training_vectors, std::size_t num_vectors,
                         std::size_t k_count, std::size_t d, std::size_t max_iters) {
         // 1. Pack subspace m into a contiguous [sample_n, d] buffer for sequential cache access.
-        // Cap at 128 points/centroid (FAISS-style stratified subsample) for fast <2s convergence.
-        const std::size_t max_sample = std::max<std::size_t>(k_count * 128U, 4096U);
-        const std::size_t sample_n = std::min(num_vectors, max_sample);
+        std::size_t sample_n = num_vectors;
+        if (config_.max_points_per_centroid > 0U) {
+            const std::size_t cap = (k_count > std::numeric_limits<std::size_t>::max() /
+                                                   config_.max_points_per_centroid)
+                                        ? std::numeric_limits<std::size_t>::max()
+                                        : (k_count * config_.max_points_per_centroid);
+            sample_n = std::min(num_vectors, cap);
+        }
         std::vector<float> sub_data(sample_n * d);
         const std::size_t offset = m * d;
 
-        detail::SplitMix64 rng(config_.seed ^ (static_cast<std::uint64_t>(m + 1U) *
-                                               0x9E3779B97F4A7C15ULL));
+        detail::SplitMix64 rng(config_.seed ^
+                               (static_cast<std::uint64_t>(m + 1U) * 0x9E3779B97F4A7C15ULL));
         if (sample_n == num_vectors) {
             for (std::size_t i = 0U; i < num_vectors; ++i) {
                 std::memcpy(sub_data.data() + i * d, training_vectors + i * dim_ + offset,
@@ -735,8 +1029,12 @@ private:
             }
         } else {
             for (std::size_t i = 0U; i < sample_n; ++i) {
-                const std::size_t start = (i * num_vectors) / sample_n;
-                const std::size_t end = ((i + 1U) * num_vectors) / sample_n;
+                const std::size_t start = static_cast<std::size_t>(
+                    (static_cast<std::uint64_t>(i) * static_cast<std::uint64_t>(num_vectors)) /
+                    static_cast<std::uint64_t>(sample_n));
+                const std::size_t end = static_cast<std::size_t>(
+                    (static_cast<std::uint64_t>(i + 1U) * static_cast<std::uint64_t>(num_vectors)) /
+                    static_cast<std::uint64_t>(sample_n));
                 const std::size_t span = (end > start) ? (end - start) : 1U;
                 const std::size_t pick = start + ((span > 1U) ? rng.next_index(span) : 0U);
                 std::memcpy(sub_data.data() + i * d, training_vectors + pick * dim_ + offset,
@@ -746,7 +1044,6 @@ private:
 
         float* centroids = codebooks_.data() + m * k_count * d;
         float* centroids_t = codebooks_t_.data() + m * d * k_pad_;
-        float* half_norms = centroid_half_norms_.data() + m * k_pad_;
 
         // 2. Deterministic spread initialization across sample_n without duplicates.
         const std::size_t unique_k = std::min(sample_n, k_count);
@@ -771,28 +1068,27 @@ private:
             std::memcpy(centroids + c * d, sub_data.data() + src_idx * d, d * sizeof(float));
         }
 
-        // Reusable per-subspace accumulators (zero allocations inside the Lloyd loop).
-        std::vector<float> new_sums(k_count * d, 0.0f);
+        // Reusable per-subspace accumulators (double precision prevents drift on large offsets/N).
+        std::vector<double> new_sums(k_count * d, 0.0);
         std::vector<std::size_t> counts(k_count, 0U);
 
         constexpr float kConvergenceEps = 1e-6f;
 
-        // 3. Lloyd's k-means iterations with SoA SIMD argmin & empty-cluster splitting.
+        // 3. Lloyd's k-means iterations with direct SoA SIMD argmin & empty-cluster splitting.
         for (std::size_t iter = 0U; iter < max_iters; ++iter) {
-            detail::build_transposed_centroids(centroids, k_count, k_pad_, d, centroids_t,
-                                               half_norms);
+            detail::build_transposed_centroids(centroids, k_count, k_pad_, d, centroids_t);
 
-            std::fill(new_sums.begin(), new_sums.end(), 0.0f);
+            std::fill(new_sums.begin(), new_sums.end(), 0.0);
             std::fill(counts.begin(), counts.end(), 0U);
 
             for (std::size_t i = 0U; i < sample_n; ++i) {
                 const float* x = sub_data.data() + i * d;
-                const std::size_t cid = static_cast<std::size_t>(detail::find_nearest_centroid_soa(
-                    x, centroids_t, half_norms, k_count, k_pad_, d));
+                const std::size_t cid = static_cast<std::size_t>(
+                    detail::find_nearest_centroid_soa(x, centroids_t, k_count, k_pad_, d));
                 counts[cid] += 1U;
-                float* sum_dst = new_sums.data() + cid * d;
+                double* sum_dst = new_sums.data() + cid * d;
                 for (std::size_t j = 0U; j < d; ++j) {
-                    sum_dst[j] += x[j];
+                    sum_dst[j] += static_cast<double>(x[j]);
                 }
             }
 
@@ -804,12 +1100,12 @@ private:
                     ++empty_clusters;
                     continue;
                 }
-                const float inv_cnt = 1.0f / static_cast<float>(counts[c]);
+                const double inv_cnt = 1.0 / static_cast<double>(counts[c]);
                 float* dst = centroids + c * d;
-                const float* src = new_sums.data() + c * d;
+                const double* src = new_sums.data() + c * d;
                 float shift = 0.0f;
                 for (std::size_t j = 0U; j < d; ++j) {
-                    const float updated = src[j] * inv_cnt;
+                    const float updated = static_cast<float>(src[j] * inv_cnt);
                     const float delta = updated - dst[j];
                     shift += delta * delta;
                     dst[j] = updated;
@@ -818,8 +1114,10 @@ private:
             }
 
             // Recover empty clusters by splitting the largest populated cluster (FAISS strategy).
-            if (empty_clusters > 0U && sample_n >= k_count) {
-                constexpr float kSplitEps = 1e-4f;
+            // Skip on the final iteration so populated centroids stay at their converged means.
+            if (empty_clusters > 0U && sample_n >= k_count && (iter + 1U) < max_iters) {
+                constexpr float kSplitRelEps = 1e-6f;
+                constexpr float kSplitAbsEps = 1e-5f;
                 for (std::size_t c = 0U; c < k_count; ++c) {
                     if (counts[c] != 0U) {
                         continue;
@@ -835,14 +1133,20 @@ private:
                     }
                     float* dst = centroids + c * d;
                     float* src = centroids + largest * d;
+                    std::uint64_t sign_bits = rng.next();
                     for (std::size_t j = 0U; j < d; ++j) {
-                        const float perturb = ((j & 1U) == 0U) ? kSplitEps : -kSplitEps;
+                        if ((j & 63U) == 0U && j > 0U) {
+                            sign_bits = rng.next();
+                        }
+                        const float step = std::max(std::fabs(src[j]) * kSplitRelEps, kSplitAbsEps);
+                        const float perturb =
+                            (((sign_bits >> (j & 63U)) & 1ULL) == 0ULL) ? step : -step;
                         dst[j] = src[j] + perturb;
                         src[j] = src[j] - perturb;
                     }
                     counts[c] = counts[largest] / 2U;
                     counts[largest] -= counts[c];
-                    max_shift = std::max(max_shift, kSplitEps);
+                    max_shift = std::max(max_shift, kConvergenceEps);
                 }
             }
 
@@ -851,8 +1155,8 @@ private:
             }
         }
 
-        // Refresh transposed SoA codebooks and half-norms for fast encode() / encode_batch().
-        detail::build_transposed_centroids(centroids, k_count, k_pad_, d, centroids_t, half_norms);
+        // Refresh transposed SoA codebooks for fast encode() / encode_batch().
+        detail::build_transposed_centroids(centroids, k_count, k_pad_, d, centroids_t);
     }
 
     std::size_t dim_{0U};
@@ -865,8 +1169,13 @@ private:
     std::vector<float> codebooks_;
     // Transposed SoA codebooks: M * sub_dim_ * k_pad_ floats for 8-wide SIMD argmin.
     std::vector<float> codebooks_t_;
-    // Precomputed 0.5 * ||c||^2 (padded with +inf to k_pad_) for fast SIMD encode().
-    std::vector<float> centroid_half_norms_;
 };
 
 } // namespace algoat::ann
+
+#ifdef ALGOAT_PQ_HAS_AVX2
+#undef ALGOAT_PQ_HAS_AVX2
+#endif
+#ifdef ALGOAT_PQ_HAS_NEON
+#undef ALGOAT_PQ_HAS_NEON
+#endif

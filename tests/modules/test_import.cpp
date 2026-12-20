@@ -791,6 +791,12 @@ TEST(ModuleImportTest, AnnProductQuantizerExport) {
     const auto table = pq.precompute_adc_table(std::span<const float>{data.data(), 16U});
     EXPECT_GE(table.distance_to_code(code), 0.0f);
 
+    std::vector<std::uint8_t> packed(pq.packed_quick_adc_size_bytes(1U));
+    pq.pack_codes_quick_adc(code, 1U, packed);
+    std::vector<float> packed_dist(1U);
+    table.distance_to_packed_codes_quick_adc(packed, 1U, packed_dist);
+    EXPECT_GE(packed_dist[0], 0.0f);
+
     algoat::ann::ProductQuantizer pq_sub(8U, algoat::ann::PQConfig{2U, 4U, 3U, 7ULL});
     EXPECT_EQ(pq_sub.dimension(), 8U);
 }
