@@ -800,3 +800,21 @@ TEST(ModuleImportTest, AnnProductQuantizerExport) {
     algoat::ann::ProductQuantizer pq_sub(8U, algoat::ann::PQConfig{2U, 4U, 3U, 7ULL});
     EXPECT_EQ(pq_sub.dimension(), 8U);
 }
+
+TEST(ModuleImportTest, DpSmawkExport) {
+    auto oracle = [](std::size_t r, std::size_t c) -> double {
+        const double d = static_cast<double>(c) - static_cast<double>(r);
+        return d * d;
+    };
+    static_assert(algoat::dp::MongeMatrixOracle<decltype(oracle), double>);
+
+    const auto minima = algoat::dp::smawk(6, 6, oracle);
+    EXPECT_EQ(minima, (std::vector<std::size_t>{0, 1, 2, 3, 4, 5}));
+
+    auto dp_cost = [](std::size_t j, std::size_t i) -> std::int64_t {
+        const auto d = static_cast<std::int64_t>(i - j);
+        return d * d + 4;
+    };
+    const auto dp = algoat::dp::monge_dp_1d(5, dp_cost, std::int64_t{0});
+    EXPECT_EQ(dp, (std::vector<std::int64_t>{0, 5, 8, 13, 16}));
+}
