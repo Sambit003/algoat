@@ -18,6 +18,7 @@
 #include "algoat/dp/aho_corasick.hpp"
 #include "algoat/dp/alignment.hpp"
 #include "algoat/dp/levenshtein.hpp"
+#include "algoat/dp/smawk.hpp"
 #include "algoat/geometry/bentley_ottmann.hpp"
 #include "algoat/geometry/convex_hull.hpp"
 #include "algoat/geometry/delaunay.hpp"
