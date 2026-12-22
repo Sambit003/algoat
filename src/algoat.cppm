@@ -68,6 +68,7 @@ module;
 #include <algoat/dp/aho_corasick.hpp>
 #include <algoat/dp/alignment.hpp>
 #include <algoat/dp/levenshtein.hpp>
+#include <algoat/dp/smawk.hpp>
 #include <algoat/geometry/bentley_ottmann.hpp>
 #include <algoat/geometry/convex_hull.hpp>
 #include <algoat/geometry/delaunay.hpp>
@@ -645,8 +646,11 @@ using algoat::dp::levenshtein_align;
 using algoat::dp::levenshtein_batch;
 using algoat::dp::levenshtein_distance;
 using algoat::dp::levenshtein_within_k;
+using algoat::dp::monge_dp_1d;
+using algoat::dp::MongeMatrixOracle;
 using algoat::dp::needleman_wunsch;
 using algoat::dp::ScoringMatrix;
+using algoat::dp::smawk;
 using algoat::dp::smith_waterman;
 using algoat::dp::smith_waterman_batch;
 using algoat::dp::smith_waterman_score;
